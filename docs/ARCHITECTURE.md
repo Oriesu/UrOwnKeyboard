@@ -13,7 +13,7 @@
 | `uok_xkb_symbols.py`, `uok_xkb_sources.py` | Utilidades XKB y lectura de fuentes |
 | `uok_backends/profile_store.py` | Identificadores, persistencia y duplicados de perfiles |
 | `uok_backends/system_sources.py` | Fuentes de escritorio GNOME, KDE, XFCE, LXQt e IBus |
-| `uok_backends/system_xkb_install.py` | Registro XKB privilegiado y fuentes GNOME Wayland |
+| `uok_backends/system_xkb_install.py` | Verificación de registros XKB existentes y fuentes GNOME Wayland |
 | `uok_backends/gnome_wayland.py`, `overrides.py` | Selección GNOME Wayland e integración con el indicador |
 | `uok_backends/{kde,xfce,mate,cinnamon,lxqt}.py` | Adaptadores de escritorio X11 y panel |
 | `uok_backends/native_indicators.py` | Ocultación de indicadores de teclado nativos |
@@ -25,15 +25,15 @@
 
 1. **Importar:** `uok import` copia símbolos XKB a `~/.xkb/symbols`, valida la compilación y guarda el JSON en `~/.config/teclado-indicador/profiles`.
 2. **Activar en X11:** si procede, se aplica un archivo keyd; luego se ejecuta XKB. Los fallos keyd no impiden necesariamente aplicar XKB.
-3. **Activar en GNOME Wayland:** UOK asegura la instalación privilegiada de una fuente XKB reconocible por GNOME; solicita la activación al compositor, intenta sincronizar Xwayland y aplica keyd.
+3. **Activar en GNOME Wayland:** UOK solo reutiliza registros XKB UOK existentes que coincidan con el perfil. La instalación global queda bloqueada.
 4. **Estado visible:** `current-profile.json` almacena la selección registrada y el indicador filtra fuentes técnicas duplicadas de UOK.
-5. **Eliminar:** UOK borra los archivos propios y trata de retirar los símbolos y las entradas de registro asociadas en GNOME Wayland.
+5. **Eliminar:** UOK conserva el perfil cuando detecta recursos globales o referencias GNOME cuya limpieza requeriría una migración.
 
 La extensión GNOME Shell observa `~/.config/teclado-indicador/gnome-wayland-source-request` y gestiona solicitudes de cambio de fuente. Esto no equivale a compatibilidad universal con otros compositores Wayland.
 
 ## Privilegios y alcance
 
-El helper `/usr/local/sbin/keyd-aplicar-conf` se ejecuta como administrador mediante una regla sudoers específica. Modifica `/etc/keyd/default.conf` y recarga/reinicia keyd. El registro XKB para GNOME Wayland usa `pkexec`/`sudo` y escribe bajo `/usr/share/X11/xkb/`.
+El helper `/usr/local/sbin/keyd-aplicar-conf` se ejecuta como administrador mediante una regla sudoers específica. Modifica `/etc/keyd/default.conf` y recarga/reinicia keyd. El backend de registro XKB global para GNOME Wayland está bloqueado en esta rama.
 
 Algunas integraciones también cambian archivos de configuración del panel o preferencias de IBus. Son efectos de sistema/usuario, no solo cambios de interfaz.
 

@@ -658,6 +658,8 @@ def _uok_repair_xkb_registry(yes=False):
     return result.returncode == 0
 
 def cmd_doctor(args):
+    if getattr(args, "repair", False):
+        raise SystemExit("Automatic XKB repair is disabled until a safe migration backend is available. Run doctor without --repair.")
     problems = []
     rules = Path("/usr/share/X11/xkb/rules/evdev.xml")
     dtd = Path("/usr/share/X11/xkb/rules/xkb.dtd")
@@ -810,7 +812,7 @@ Command-specific help:
     p = sub.add_parser("delete", help="Delete a configuration")
     p.add_argument("profile", help="Configuration ID or name")
     p.set_defaults(func=cmd_delete)
-    p = sub.add_parser("cleanup-wayland", aliases=["cleanup-orphans"], help="Remove orphan/stale UOK GNOME Wayland system layouts")
+    p = sub.add_parser("cleanup-wayland", aliases=["cleanup-orphans"], help="Diagnose orphan/stale UOK GNOME Wayland system layouts (read-only)")
     p.add_argument("--dry-run", action="store_true", help="Show what would be removed without changing anything")
     p.add_argument("-y", "--yes", action="store_true", help="Do not ask for confirmation")
     p.set_defaults(func=cmd_cleanup_wayland)
@@ -825,7 +827,7 @@ Command-specific help:
     p = sub.add_parser("doctor", help="Diagnose XKB, GNOME, IBus and keyd state")
     p.add_argument("--system-only",action="store_true",help="Only check global XKB registry/keymap health")
     p.add_argument("--no-fail",action="store_true",help="Print problems but return success")
-    p.add_argument("--repair",action="store_true",help="Try to repair global XKB registry problems by reinstalling the system XKB data package")
+    p.add_argument("--repair",action="store_true",help="Unavailable in this transition branch; no system changes are made")
     p.add_argument("-y","--yes",action="store_true",help="Do not ask for confirmation when used with --repair")
     p.set_defaults(func=cmd_doctor)
     args = parser.parse_args()

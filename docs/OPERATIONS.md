@@ -74,7 +74,7 @@ El instalador crea `~/.local/bin/uok-indicator-start`. Inícialo manualmente des
 1. Inspecciona las fuentes: `gsettings get org.gnome.desktop.input-sources sources`.
 2. Comprueba si el perfil figura en `uok list` y ejecuta `uok doctor`.
 3. Si acabas de importar una disposición XKB nueva, **cierra sesión y vuelve a entrar**.
-4. Si hay duplicados técnicos tras migraciones, usa primero `uok cleanup-wayland --dry-run`; confirma la lista antes de ejecutarlo.
+4. Si hay duplicados técnicos tras migraciones, usa `uok cleanup-wayland --dry-run` exclusivamente para diagnosticar.
 
 Evita borrar a mano entradas arbitrarias de `/usr/share/X11/xkb`; puedes inutilizar el registro usado por otras distribuciones.
 
@@ -95,9 +95,9 @@ Al activar una fuente XKB normal, UOK intenta dejar una configuración keyd **ne
 uok doctor --system-only
 ```
 
-El comando `uok doctor --repair` puede reinstalar el paquete XKB del sistema y sobrescribir cambios; inspecciona las copias de seguridad y las consecuencias antes de usarlo.
+El comando `uok doctor --repair` está deshabilitado temporalmente. El diagnóstico normal sigue disponible.
 
-**No ejecutes indiscriminadamente** `uok_recover_gnome_wayland.sh`: ese script de recuperación experimental restablece fuentes GNOME concretas (`es` y `de`) y podría sobrescribir tus preferencias actuales.
+El antiguo script `uok_recover_gnome_wayland.sh` queda deshabilitado: reemplazaba fuentes GNOME y archivos de sistema sin respetar la configuración previa.
 
 ## Desinstalación
 
@@ -109,7 +109,7 @@ Desde la carpeta del repositorio:
 
 El desinstalador retira los binarios instalados, autoinicio, extensión GNOME local, helper y regla sudoers. **No borra las configuraciones importadas** de `~/.config/teclado-indicador/`. **No garantiza revertir** modificaciones de indicadores del escritorio, la configuración global de keyd ni los layouts XKB de sistema previamente registrados para GNOME Wayland.
 
-Antes de desinstalar, revisa `uok cleanup-wayland --dry-run` y elimina los perfiles propios que ya no quieras mientras UOK todavía pueda gestionar sus registros. Conserva tus datos si prevés reinstalar.
+Antes de desinstalar, revisa `uok cleanup-wayland --dry-run`. Conserva los perfiles asociados a registros globales hasta disponer de una migración segura.
 
 ## Resumen de comprobaciones sin efectos destructivos
 

@@ -21,7 +21,7 @@ El proyecto está en desarrollo. Implementa varias integraciones de escritorio, 
 | Entorno | Implementación existente | Observaciones |
 | --- | --- | --- |
 | GNOME en X11 | Fuentes GNOME/XKB, CLI, editor e indicador | Requiere revisar la integración AppIndicator y la extensión en cada versión |
-| GNOME en Wayland | Integración **experimental** para perfiles XKB personalizados | Instala una fuente XKB de sistema, modifica el registro XKB; tras la primera instalación puede requerir cerrar sesión |
+| GNOME en Wayland | Integración **experimental** para perfiles XKB personalizados | Registro nuevo bloqueado; reutilización de registros UOK existentes y coincidentes, todavía sin certificar |
 | KDE Plasma, XFCE, MATE, Cinnamon y LXQt en X11 | Detección de fuentes y adaptadores de panel/ajustes | Compatibilidad práctica dependiente de versión, distribución y configuración del panel |
 | Otros escritorios Wayland | Sin soporte general garantizado | No se debe asumir que `setxkbmap` cambia el mapa nativo Wayland |
 
@@ -74,7 +74,7 @@ El indicador muestra fuentes de sistema y perfiles UOK. Desde él puedes activar
 
 El editor se abre con `uok editor` o desde **New configuration → Open visual editor**. Permite partir de una fuente existente, modificar símbolos por tecla y niveles, capturar teclas adicionales, añadir reglas de `keyd`, exportar XKB/`keyd.conf` y guardar el resultado como perfil UOK.
 
-En **GNOME Wayland** se necesita registrar las distribuciones personalizadas como fuentes GNOME/XKB del sistema. Si acabas de importar una por primera vez, **cierra sesión y vuelve a entrar antes de comprobarla**; una activación solicitada no implica que GNOME Shell ya haya recargado el registro.
+En **GNOME Wayland**, los perfiles nuevos se guardan localmente, pero su registro global está bloqueado. Cerrar sesión no habilita esta funcionalidad; falta validar un backend externo compatible con el compositor.
 
 ## Documentación
 

@@ -64,6 +64,13 @@ class SystemXkbSafetyTests(unittest.TestCase):
         self.assertFalse(xkb.remove_profile_system_layout(self.profile).ok)
         self.assertTrue(all(call.args[0][1] == "get" for call in self.run.call_args_list))
 
+    def test_invalid_gsettings_output_is_not_empty_state(self):
+        for raw in ("", "malformed", "[('xkb',)]"):
+            with self.subTest(raw=raw):
+                self.run.return_value = subprocess.CompletedProcess([], 0, raw, "")
+                self.assertIsNone(xkb.strict_gnome_sources())
+                self.assertFalse(xkb.ensure_gnome_source("test").ok)
+
     def test_no_global_resources_or_gnome_refs_allows_local_delete(self):
         self.run.return_value = subprocess.CompletedProcess([], 0, "@a(ss) []", "")
         self.assertTrue(xkb.remove_profile_system_layout(self.profile).ok)

@@ -12,7 +12,7 @@ La utilidad instalada es `uok` (también puedes ejecutar `python3 ./uok` desde e
 | `uok list` | Lista las fuentes de sistema detectadas y los perfiles propios; marca el perfil registrado como actual. |
 | `uok import --name N --xkb R [--keyd K]` | Copia un archivo XKB a `~/.xkb/symbols/`, valida su compilación, guarda el perfil y opcionalmente copia una configuración keyd. |
 | `uok activate ID` | Activa el perfil indicado o una fuente de sistema XKB detectada. Admite ID/nombre; para fuentes del sistema también puede admitir índice o etiqueta. |
-| `uok delete ID` | Elimina un perfil UOK y sus archivos gestionados; intenta retirar su registro de sistema en GNOME Wayland. **No elimina fuentes normales del sistema.** |
+| `uok delete ID` | Elimina un perfil local cuando no requiere limpiar recursos globales ni referencias GNOME heredadas. Si existen, bloquea el borrado y conserva el perfil. |
 | `uok current` | Muestra el JSON del perfil o fuente registrados como activos por UOK. |
 | `uok show-keyd` | Muestra el contenido del `keyd.conf` asociado al perfil registrado, si existe. |
 | `uok restore` | Vuelve a aplicar el perfil UOK guardado; sin perfil propio, intenta desactivar los remapeos keyd. **No reconstruye automáticamente los ajustes previos del escritorio.** |
@@ -56,7 +56,7 @@ Solo se pueden activar fuentes **XKB** desde la CLI; las fuentes IBus no XKB pue
 
 ## GNOME Wayland
 
-Cuando se importa un perfil personalizado en GNOME Wayland, UOK intenta registrarlo como fuente de GNOME y disposición XKB del sistema. Este paso puede requerir contraseña de administrador. La fuente técnica se filtra del listado visible para evitar duplicar el perfil UOK.
+Al importar un perfil personalizado en GNOME Wayland, UOK conserva los datos locales. Solo reutiliza un registro global UOK existente que coincida con el contenido del perfil. No instala ni modifica el registro XKB del sistema.
 
 ```bash
 uok list
@@ -64,16 +64,15 @@ uok activate mi_teclado
 uok cleanup-wayland --dry-run
 ```
 
-Si es la primera instalación de ese layout, puede ser necesario **cerrar sesión y volver a entrar**. Los intentos de sincronizar Xwayland son de mejor esfuerzo y no garantizan que todas las aplicaciones adopten inmediatamente la nueva distribución.
+Cerrar sesión no habilita la instalación de nuevos layouts globales en esta rama. Los intentos de sincronizar Xwayland para registros existentes siguen siendo de mejor esfuerzo.
 
 ## Limpieza de duplicados y perfiles antiguos
 
 ```bash
 uok cleanup-wayland --dry-run
-uok cleanup-wayland
 ```
 
-Revisa las rutas/IDs propuestos antes de confirmar. `-y` omite la pregunta; no lo uses sin comprobar primero el resultado de `--dry-run`.
+Revisa las rutas e IDs propuestos. La ejecución destructiva está bloqueada, incluso con `-y`.
 
 ## Diagnóstico
 
@@ -84,7 +83,7 @@ uok doctor --system-only
 
 - `--system-only`: examina el registro y la compilación XKB sin el diagnóstico de sesión.
 - `--no-fail`: imprime los problemas detectados sin devolver un código de error.
-- `--repair`: **intenta reinstalar el paquete XKB de la distribución**; es una acción con efectos sobre el sistema.
-- `--yes`: permite continuar con `--repair` sin solicitar confirmación.
+- `--repair`: deshabilitado temporalmente; termina sin modificar el sistema.
+- `--yes`: no habilita las operaciones bloqueadas.
 
 Antes de cualquier reparación automática, realiza una copia de tus modificaciones del registro XKB y consulta [operaciones](OPERATIONS.md).

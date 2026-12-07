@@ -3,10 +3,7 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
-import tempfile
-import textwrap
 from pathlib import Path
 
 from .result import ActivationResult
@@ -320,7 +317,10 @@ SYSTEM_XKB_WRITE_BLOCKED = (
 
 
 def system_xkb_root():
-    return SYSTEM_SYMBOLS_DIR.parent.resolve()
+    try:
+        return SYSTEM_SYMBOLS_DIR.parent.resolve()
+    except (OSError, RuntimeError):
+        return "unknown (unable to resolve XKB root)"
 
 
 def _has_uok_marker(text, system_id):

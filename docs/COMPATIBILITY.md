@@ -12,7 +12,7 @@ La matriz describe **rutas implementadas en el código**, no una batería de pru
 | Sesión | Ruta de integración | Precaución |
 | --- | --- | --- |
 | GNOME X11 | `gsettings`, XKB, indicador, extensión local | El indicador depende del entorno de panel/extensiones; comprobar cada versión de GNOME |
-| GNOME Wayland | Fuente `gsettings` + registro XKB de sistema + extensión GNOME Shell | **Experimental**; cambios privilegiados y posible cierre de sesión para cargar el layout nuevo |
+| GNOME Wayland | Fuente `gsettings` + registro XKB de sistema + extensión GNOME Shell | **En transición**; nuevos registros globales bloqueados |
 | KDE Plasma X11 | Fuentes de `kxkbrc` y XKB; adaptación de preferencias y bandeja | El panel y el soporte de indicador varían; puede modificar archivos del usuario |
 | XFCE X11 | `xfconf`, XKB y ajustes de teclado | Puede intentar retirar componentes nativos del panel |
 | MATE X11 | Fuentes XKB/GNOME/IBus y ajustes de teclado | Ocultación de indicadores según configuración |
@@ -29,12 +29,12 @@ En X11, UOK puede aplicar una distribución XKB usando `setxkbmap` y `xkbcomp`. 
 Ruta implementada para un perfil UOK:
 
 1. Importación: copia y valida el archivo XKB; guarda un perfil JSON de UOK.
-2. Registro: copia los símbolos a `/usr/share/X11/xkb/symbols/<id>` y registra la disposición en las reglas XKB, incluyendo `evdev.xml` y `evdev` cuando corresponde.
+2. Registro: únicamente verifica si ya existe un registro UOK coincidente. No escribe bajo el árbol XKB de sistema.
 3. GNOME: añade una fuente `('xkb', '<id>')` a `org.gnome.desktop.input-sources`.
 4. Activación: solicita a GNOME Shell/GSettings el cambio de fuente; sincroniza Xwayland como mejor esfuerzo y aplica la configuración opcional `keyd`.
 5. Presentación: el indicador muestra un único perfil UOK y oculta su fuente técnica duplicada de la lista.
 
-Las operaciones de registro XKB del sistema necesitan privilegios, generalmente mediante `pkexec` o `sudo`; **una activación inmediata puede parecer correcta en el estado guardado, pero no estar cargada en GNOME Shell hasta cerrar sesión**.
+Las antiguas operaciones privilegiadas de registro están bloqueadas. Aún falta validar una alternativa externa al árbol de paquetes y comprobar la activación efectiva en GNOME Shell.
 
 ## Fuentes del sistema y perfiles propios
 
@@ -53,4 +53,4 @@ Los módulos de integración intentan ocultar componentes nativos (GNOME, IBus, 
 - No hay soporte Wayland genérico para KDE, Sway, Hyprland u otros compositores mediante la ruta GNOME.
 - Las fuentes IBus **no XKB** no se pueden activar desde la CLI, y el adaptador GNOME Wayland del indicador las bloquea.
 - La activación en Xwayland es un intento de sincronización, no una prueba de que un cliente haya adoptado la disposición.
-- La limpieza de registros antiguos debe inspeccionarse con `--dry-run` antes de ejecutarse.
+- La limpieza de registros antiguos es exclusivamente diagnóstica con `--dry-run`.
