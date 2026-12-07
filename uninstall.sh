@@ -1,6 +1,6 @@
 #!/bin/bash
 set -e
-EXT_UUID="hide-input-source@urownkeyboard"
+EXT_UUID="input-source-bridge@urownkeyboard"
 pkill -f teclado-indicador.py || true
 gnome-extensions disable "$EXT_UUID" 2>/dev/null || true
 rm -f "$HOME/.local/bin/teclado-indicador.py"

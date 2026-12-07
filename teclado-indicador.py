@@ -237,55 +237,9 @@ except Exception as exc:
     print(f'UOK LXQt backend disabled: {exc}')
 
 
-def _uok_norm_source_id(value):
-    return re.sub(r"_+", "_", str(value or "").strip()).lower()
-
 def _uok_profile_system_ids(profiles):
-    ids = set()
-    for p in profiles or []:
-        for key in ("system_xkb_id", "id"):
-            value = p.get(key) if isinstance(p, dict) else None
-            if value:
-                ids.add(str(value))
-                ids.add(_uok_norm_source_id(value))
-    return ids
+    return {str(p["system_xkb_id"]) for p in profiles if p.get("system_xkb_id")}
 
-def _uok_source_candidates_for_profile(profile):
-    raw = []
-    for key in ("system_xkb_id", "source_id", "id"):
-        value = profile.get(key) if isinstance(profile, dict) else None
-        if value:
-            raw.append(str(value))
-    profile_id = str((profile or {}).get("id") or "")
-    if profile_id:
-        raw.append(profile_id)
-        raw.append(profile_id.replace("__", "_"))
-        if not profile_id.startswith("uok_"):
-            raw.append("uok_" + profile_id)
-        raw.append("uok_" + profile_id.replace("__", "_"))
-    out = []
-    seen = set()
-    for value in raw:
-        for candidate in (value, value.replace("__", "_")):
-            norm = _uok_norm_source_id(candidate)
-            if candidate and norm not in seen:
-                seen.add(norm)
-                out.append(candidate)
-    return out
-
-def _uok_find_source_index_by_id(source_id):
-    wanted = _uok_norm_source_id(source_id)
-    for i, src in enumerate(get_sources()):
-        if len(src) >= 2 and src[0] == "xkb" and _uok_norm_source_id(src[1]) == wanted:
-            return i, src[0], src[1]
-    return None
-
-def _uok_find_profile_system_source(profile):
-    for candidate in _uok_source_candidates_for_profile(profile):
-        found = _uok_find_source_index_by_id(candidate)
-        if found is not None:
-            return found
-    return None
 
 def crear_menu():
     menu = Gtk.Menu()
@@ -296,7 +250,7 @@ def crear_menu():
         if len(source) != 2:
             continue
         source_type, source_id = source
-        if source_type == "xkb" and (str(source_id) in uok_system_ids or _uok_norm_source_id(source_id) in uok_system_ids):
+        if source_type == "xkb" and str(source_id) in uok_system_ids:
             continue
         label = source_label(source_type, source_id)
         item = Gtk.MenuItem(label=label)
@@ -434,32 +388,7 @@ def activar_profile(profile):
         show_error("UrOwnKeyboard", "Invalid imported configuration.")
         return
 
-    # GNOME Wayland: a custom UOK profile is implemented as a hidden GNOME
-    # system input source. When the hidden source exists, activate it through
-    # the exact same path as the working system-source menu item, then record
-    # the visible state as the UOK profile. This avoids the duplicate visible
-    # item while preserving the behaviour that GNOME accepts.
-    if os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" and "gnome" in os.environ.get("XDG_CURRENT_DESKTOP", "").lower():
-        found = _uok_find_profile_system_source(profile)
-        if found is not None:
-            index, source_type, source_id = found
-            activar_gnome_source(index, source_type, source_id)
-            current = dict(profile)
-            current["type"] = "imported-profile"
-            current["desktop"] = "gnome-wayland"
-            current["system_xkb_id"] = source_id
-            current["wayland_ready"] = True
-            try:
-                CURRENT_PROFILE.write_text(json.dumps(current, indent=2, ensure_ascii=False))
-            except Exception:
-                pass
-            try:
-                aplicar_keyd_de_profile_o_apagar(profile)
-            except Exception:
-                pass
-            notify("Keyboard", f"Active configuration: {profile.get('name', profile_id)}")
-            return
-
+    # Use the same activation path as the CLI; never guess a system source.
     diagnostic = uok_keyd_profile_diagnostic(profile)
     uok_bin = UOK_BIN if UOK_BIN.exists() else Path("uok")
     result = run_menu_cmd([str(uok_bin), "activate", profile_id])

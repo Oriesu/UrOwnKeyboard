@@ -37,17 +37,27 @@ class CliSafetyTests(unittest.TestCase):
         remove = Mock()
         with patch.dict(self.cli, {
             "_uok_cleanup_wayland_candidates": lambda: (["uok_test"], {"uok_test": ["legacy"]}),
-            "remove_gnome_source": remove,
-            "remove_system_layouts": remove,
+            "run_capture": remove,
         }):
             self.cli["cmd_cleanup_wayland"](SimpleNamespace(dry_run=True, yes=True))
             with self.assertRaises(SystemExit):
                 self.cli["cmd_cleanup_wayland"](SimpleNamespace(dry_run=False, yes=True))
         remove.assert_not_called()
 
-    def test_doctor_repair_disabled(self):
-        repair = Mock()
-        with patch.dict(self.cli, {"_uok_repair_xkb_registry": repair}):
-            with self.assertRaises(SystemExit):
-                self.cli["cmd_doctor"](SimpleNamespace(repair=True))
-        repair.assert_not_called()
+
+    def test_old_repair_option_is_rejected(self):
+        with patch("sys.argv", ["uok", "doctor", "--repair"]):
+            with self.assertRaises(SystemExit) as exc:
+                self.cli["main"]()
+        self.assertEqual(exc.exception.code, 2)
+
+    def test_deduplication_uses_explicit_registration_only(self):
+        profiles = [{"id": "es"}, {"id": "custom", "system_xkb_id": "uok_custom"}]
+        self.assertEqual(self.cli["_uok_profile_system_ids"](profiles), {"uok_custom"})
+
+    def test_orphan_diagnostic_ignores_prefixes_and_plain_rules(self):
+        registry = self.home / "evdev.xml"
+        registry.write_text("<!-- UOK layout: marked -->\n<name>marked</name>\n<!-- /UOK layout: marked -->\n<name>uok_other</name>")
+        with patch.dict(self.cli, {"EVDEV_XML": registry, "load_profiles": lambda: []}):
+            ids, _ = self.cli["_uok_cleanup_wayland_candidates"]()
+        self.assertEqual(ids, ["marked"])

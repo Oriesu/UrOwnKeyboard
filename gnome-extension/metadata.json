@@ -1,5 +1,5 @@
 {
-  "uuid": "hide-input-source@urownkeyboard",
+  "uuid": "input-source-bridge@urownkeyboard",
   "name": "UrOwnKeyboard Input Source Bridge",
   "description": "Optional bridge for GNOME Wayland input source switching. Does not modify native indicators.",
   "shell-version": [

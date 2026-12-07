@@ -1,6 +1,6 @@
 # Instalación, mantenimiento y recuperación
 
-> **Rama de transición no invasiva:** las escrituras en el árbol XKB de sistema están bloqueadas. En GNOME Wayland, importar conserva el perfil local; solo se puede reutilizar un registro UOK existente que coincida con el perfil. La limpieza de registros heredados es únicamente de diagnóstico (`--dry-run`) hasta disponer de una migración segura. No ejecutar el script de recuperación antiguo. Esta rama no certifica compatibilidad Wayland.
+> **Rama de desarrollo no invasiva:** UOK no escribe en el árbol XKB de sistema. En GNOME Wayland, los perfiles nuevos se guardan localmente; su activación personalizada está pendiente del backend XKB de usuario. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado. Esta rama no certifica compatibilidad Wayland.
 
 
 ## Antes de instalar
@@ -33,17 +33,13 @@ sudo visudo -cf /etc/sudoers.d/teclado-indicador-keyd
 systemctl is-active keyd
 ```
 
-En GNOME, el puente de activación conserva su UUID histórico para permitir reemplazar instalaciones antiguas. No es necesario habilitarlo para usar los menús nativos. Si quieres probar la activación desde UOK en una versión candidata, cierra sesión y vuelve a entrar tras actualizar y habilítalo explícitamente desde el gestor de extensiones. UOK no fuerza la habilitación global de extensiones.
+En GNOME, el puente de activación utiliza el UUID `input-source-bridge@urownkeyboard`. No es necesario habilitarlo para usar los menús nativos. Si quieres probar la activación desde UOK en una versión candidata, cierra sesión y vuelve a entrar tras actualizar y habilítalo explícitamente desde el gestor de extensiones. UOK no fuerza la habilitación global de extensiones.
 
 ```bash
 gnome-extensions list --enabled
 # Solo si deseas probar el puente opcional:
-# gnome-extensions enable hide-input-source@urownkeyboard
+# gnome-extensions enable input-source-bridge@urownkeyboard
 ```
-
-### Preferencias heredadas de indicadores
-
-La versión anterior podía cambiar los valores de visibilidad de IBus y los archivos de Plasma, XFCE y LXQt. Esta versión no los modifica ni restaura automáticamente: no puede distinguir de forma fiable una preferencia anterior del usuario de una modificación de UOK. Revisa las preferencias del escritorio y compara las copias `.before-uok-hide-native`, `.before-uok-hide-kde-systemtray` y `.conf.uok-backup` cuando existan. No sustituyas archivos completos sin revisar cambios posteriores. El instalador intenta deshabilitar la antigua extensión GNOME antes de reemplazarla; si no puede hacerlo, advierte que hay que cerrar sesión.
 
 ## Dónde se guardan los datos
 
@@ -77,7 +73,7 @@ El instalador crea `~/.local/bin/uok-indicator-start`. Inícialo manualmente des
 1. Inspecciona las fuentes: `gsettings get org.gnome.desktop.input-sources sources`.
 2. Comprueba si el perfil figura en `uok list` y ejecuta `uok doctor`.
 3. Si acabas de importar una disposición XKB nueva, **cierra sesión y vuelve a entrar**.
-4. Si hay duplicados técnicos tras migraciones, usa `uok cleanup-wayland --dry-run` exclusivamente para diagnosticar.
+4. Si hay registros técnicos sin perfil, usa `uok cleanup-wayland --dry-run` exclusivamente para diagnosticar.
 
 Evita borrar a mano entradas arbitrarias de `/usr/share/X11/xkb`; puedes inutilizar el registro usado por otras distribuciones.
 
@@ -98,9 +94,8 @@ Al activar una fuente XKB normal, UOK intenta dejar una configuración keyd **ne
 uok doctor --system-only
 ```
 
-El comando `uok doctor --repair` está deshabilitado temporalmente. El diagnóstico normal sigue disponible.
+`uok doctor` solo diagnostica. No modifica ni reinstala paquetes del sistema.
 
-El antiguo script `uok_recover_gnome_wayland.sh` queda deshabilitado: reemplazaba fuentes GNOME y archivos de sistema sin respetar la configuración previa.
 
 ## Desinstalación
 
@@ -112,7 +107,7 @@ Desde la carpeta del repositorio:
 
 El desinstalador retira los binarios instalados, autoinicio, extensión GNOME local, helper y regla sudoers. **No borra las configuraciones importadas** de `~/.config/teclado-indicador/`. **No garantiza revertir** modificaciones de indicadores del escritorio, la configuración global de keyd ni los layouts XKB de sistema previamente registrados para GNOME Wayland.
 
-Antes de desinstalar, revisa `uok cleanup-wayland --dry-run`. Conserva los perfiles asociados a registros globales hasta disponer de una migración segura.
+Antes de desinstalar, revisa `uok cleanup-wayland --dry-run`. El diagnóstico no retira archivos del sistema.
 
 ## Resumen de comprobaciones sin efectos destructivos
 

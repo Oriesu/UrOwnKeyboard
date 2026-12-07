@@ -1,6 +1,6 @@
 # Compatibilidad y sesiones gráficas
 
-> **Rama de transición no invasiva:** las escrituras en el árbol XKB de sistema están bloqueadas. En GNOME Wayland, importar conserva el perfil local; solo se puede reutilizar un registro UOK existente que coincida con el perfil. La limpieza de registros heredados es únicamente de diagnóstico (`--dry-run`) hasta disponer de una migración segura. No ejecutar el script de recuperación antiguo. Esta rama no certifica compatibilidad Wayland.
+> **Rama de desarrollo no invasiva:** UOK no escribe en el árbol XKB de sistema. En GNOME Wayland, los perfiles nuevos se guardan localmente; su activación personalizada está pendiente del backend XKB de usuario. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado. Esta rama no certifica compatibilidad Wayland.
 
 
 ## Alcance
@@ -29,7 +29,7 @@ En X11, UOK puede aplicar una distribución XKB usando `setxkbmap` y `xkbcomp`. 
 Ruta implementada para un perfil UOK:
 
 1. Importación: copia y valida el archivo XKB; guarda un perfil JSON de UOK.
-2. Registro: únicamente verifica si ya existe un registro UOK coincidente. No escribe bajo el árbol XKB de sistema.
+2. Registro: pendiente del backend XKB de usuario. No escribe bajo el árbol XKB de sistema.
 3. GNOME: añade una fuente `('xkb', '<id>')` a `org.gnome.desktop.input-sources`.
 4. Activación: solicita a GNOME Shell/GSettings el cambio de fuente; sincroniza Xwayland como mejor esfuerzo y aplica la configuración opcional `keyd`.
 5. Presentación: el indicador muestra un único perfil UOK y oculta su fuente técnica duplicada de la lista.
@@ -46,7 +46,7 @@ Las antiguas operaciones privilegiadas de registro están bloqueadas. Aún falta
 
 ## Indicadores nativos
 
-UOK no oculta indicadores nativos de GNOME, IBus, Plasma, XFCE, MATE, Cinnamon ni LXQt. Su indicador puede coexistir con ellos. Las preferencias alteradas por instalaciones antiguas no se restauran automáticamente; consulta [operaciones](OPERATIONS.md). La deduplicación dentro de la propia interfaz UOK sigue siendo independiente de los menús nativos.
+UOK no oculta indicadores nativos de GNOME, IBus, Plasma, XFCE, MATE, Cinnamon ni LXQt. Su indicador puede coexistir con ellos. La deduplicación dentro de la propia interfaz UOK sigue siendo independiente de los menús nativos.
 
 ## Límites conocidos
 

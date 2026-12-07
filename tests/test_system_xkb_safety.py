@@ -42,11 +42,11 @@ class SystemXkbSafetyTests(unittest.TestCase):
         self.assertEqual(native.read_text(), "native")
         self.run.assert_not_called()
 
-    def test_existing_matching_managed_layout_reused_read_only(self):
+    def test_existing_global_registration_does_not_bypass_block(self):
         (self.symbols / "test").write_text(self.local.read_text())
         self.rules.write_text("<!-- UOK layout: test --><name>test</name><!-- /UOK layout: test -->")
-        self.assertTrue(xkb.install_profile_as_system_layout(self.profile).ok)
-        self.metadata.assert_called_once()
+        self.assertFalse(xkb.install_profile_as_system_layout(self.profile).ok)
+        self.metadata.assert_not_called()
         self.run.assert_not_called()
 
     def test_symlink_root_is_resolved_without_writing(self):
@@ -76,13 +76,19 @@ class SystemXkbSafetyTests(unittest.TestCase):
         self.assertTrue(xkb.remove_profile_system_layout(self.profile).ok)
         self.assertEqual(self.run.call_count, 1)
 
-    def test_legacy_gnome_reference_blocks_delete(self):
-        self.run.return_value = subprocess.CompletedProcess([], 0, "[('xkb', 'uok_test')]", "")
+    def test_exact_gnome_reference_blocks_delete(self):
+        self.run.return_value = subprocess.CompletedProcess([], 0, "[('xkb', 'test')]", "")
         self.assertFalse(xkb.remove_profile_system_layout(self.profile).ok)
         self.assertEqual(self.run.call_count, 1)
 
+    def test_no_historical_aliases_are_inferred(self):
+        self.assertEqual(xkb.profile_system_xkb_ids(self.profile), ["test"])
+        self.assertEqual(xkb.profile_system_xkb_ids({"id": "test", "system_xkb_id": "explicit"}), ["explicit", "test"])
+        self.run.return_value = subprocess.CompletedProcess([], 0, "[('xkb', 'uok_test')]", "")
+        self.assertTrue(xkb.remove_profile_system_layout(self.profile).ok)
+
     def test_global_resource_blocks_before_gnome_mutation(self):
-        (self.symbols / "uok_test").write_text("legacy")
+        (self.symbols / "test").write_text("registered")
         self.assertFalse(xkb.remove_profile_system_layout(self.profile).ok)
         self.run.assert_not_called()
 

@@ -19,11 +19,7 @@ from uok_backends.system_xkb_install import (
     activate_gnome_source_id,
     ensure_profile_available_in_gnome,
     remove_profile_system_layout,
-    remove_gnome_source,
-    remove_system_layouts,
-    profile_system_xkb_id,
-    legacy_profile_system_xkb_ids,
-    system_layout_file,
+    profile_system_xkb_ids,
     EVDEV_XML,
     system_xkb_root,
     SYSTEM_XKB_WRITE_BLOCKED,
@@ -187,23 +183,14 @@ def delete_file_if_safe(path_str):
     if allowed and path.exists() and path.is_file():
         path.unlink()
 
-def _uok_norm_source_id(value):
-    return re.sub(r"_+", "_", str(value or "").strip()).lower()
-
 def _uok_profile_system_ids(profiles):
-    ids = set()
-    for p in profiles or []:
-        for key in ("system_xkb_id", "id"):
-            value = p.get(key) if isinstance(p, dict) else None
-            if value:
-                ids.add(str(value))
-                ids.add(_uok_norm_source_id(value))
-    return ids
+    return {str(p["system_xkb_id"]) for p in profiles if p.get("system_xkb_id")}
+
 
 def cmd_list(_args):
     profiles = load_profiles()
     uok_system_ids = _uok_profile_system_ids(profiles)
-    sources = [s for s in current_system_sources() if len(s) >= 2 and not (s[0] == "xkb" and (str(s[1]) in uok_system_ids or _uok_norm_source_id(s[1]) in uok_system_ids))]
+    sources = [s for s in current_system_sources() if len(s) >= 2 and not (s[0] == "xkb" and str(s[1]) in uok_system_ids)]
     current = {}
     if CURRENT_PROFILE.exists():
         try:
@@ -364,104 +351,16 @@ def cmd_delete(args):
     refresh_graphical_indicator()
 
 
-def _uok_evdev_marker_ids():
-    try:
-        text = EVDEV_XML.read_text(encoding="utf-8", errors="ignore")
-    except Exception:
-        return set()
-    return set(re.findall(r"<!--\s*UOK layout:\s*([^\s<]+)\s*-->", text))
-
-
-def _uok_evdev_plain_ids():
-    path = Path("/usr/share/X11/xkb/rules/evdev")
-    try:
-        text = path.read_text(encoding="utf-8", errors="ignore")
-    except Exception:
-        return set()
-    out = set()
-    for line in text.splitlines():
-        m = re.match(r"^\s*([A-Za-z0-9_.-]+)\s*=\s*\1\s*$", line)
-        if m:
-            out.add(m.group(1))
-    return out
-
-
-def _uok_known_wayland_ids(profiles):
-    canonical = set()
-    legacy = set()
-    for profile in profiles or []:
-        try:
-            cid = profile_system_xkb_id(profile)
-            if cid:
-                canonical.add(cid)
-        except Exception:
-            pass
-        try:
-            for sid in legacy_profile_system_xkb_ids(profile):
-                if sid:
-                    legacy.add(str(sid))
-        except Exception:
-            pass
-        for key in ("id", "system_xkb_id"):
-            value = profile.get(key) if isinstance(profile, dict) else None
-            if value:
-                legacy.add(str(value))
-    return canonical, legacy
-
-
 def _uok_cleanup_wayland_candidates():
-    profiles = load_profiles()
-    canonical_ids, known_ids = _uok_known_wayland_ids(profiles)
-    stale_known_ids = known_ids - canonical_ids
-    marker_ids = _uok_evdev_marker_ids()
-    plain_ids = _uok_evdev_plain_ids()
-    source_ids = {sid for stype, sid in system_sources.gnome_sources() if stype == "xkb"}
-
-    remove_ids = set()
-    reasons = {}
-
-    def add(system_id, reason):
-        system_id = str(system_id or "").strip()
-        if not system_id or system_id in canonical_ids:
-            return
-        remove_ids.add(system_id)
-        reasons.setdefault(system_id, set()).add(reason)
-
-    # UOK blocks in evdev.xml whose profile no longer exists.
-    for system_id in marker_ids:
-        if system_id not in known_ids:
-            add(system_id, "registered in evdev.xml but has no UOK profile")
-
-    # Legacy technical ids for profiles that now use profile.id directly.
-    # Only report them if there is still something concrete to remove.
-    # Otherwise cleanup-wayland would keep reporting stale ids forever just
-    # because legacy_profile_system_xkb_ids(profile) can derive old names.
-    for system_id in stale_known_ids:
-        if (
-            system_id in source_ids
-            or system_id in marker_ids
-            or system_id in plain_ids
-            or system_layout_file(system_id).exists()
-        ):
-            add(system_id, "stale legacy technical id for an existing profile")
-
-    # GNOME sources left over after a profile JSON was deleted.  Be conservative:
-    # remove non-profile sources only if they carry the UOK prefix, or if they are
-    # present in UOK's marked registry/plain rules.
-    for system_id in source_ids:
-        if system_id in canonical_ids:
-            continue
-        if system_id in stale_known_ids:
-            add(system_id, "stale GNOME source for an existing profile")
-        elif system_id in marker_ids or system_id in plain_ids:
-            if system_id not in known_ids:
-                add(system_id, "GNOME source registered by UOK but has no profile")
-        elif system_id.startswith("uok_") and system_id not in known_ids:
-            add(system_id, "orphan GNOME source with UOK prefix")
-
-    # Symbols files that correspond to the ids above can be deleted with the same
-    # privileged helper. Missing files are harmless.
-    return sorted(remove_ids), {k: sorted(v) for k, v in reasons.items()}
+    # Report explicitly marked registrations, never infer ownership from a name.
+    try:
+        text = EVDEV_XML.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise SystemExit(f"Cannot inspect XKB registry: {exc}")
+    registered = set(re.findall(r"<!--\s*UOK layout:\s*([^\s<]+)\s*-->", text))
+    known = {sid for profile in load_profiles() for sid in profile_system_xkb_ids(profile)}
+    ids = sorted(registered - known)
+    return ids, {sid: ["marked UOK registration without a matching profile"] for sid in ids}
 
 
 def cmd_cleanup_wayland(args):
@@ -481,7 +380,7 @@ def cmd_cleanup_wayland(args):
         print("Dry run only. Nothing was removed.")
         return
 
-    raise SystemExit("Cleanup is read-only until a safe migration backend is available. No changes were made.")
+    raise SystemExit("Cleanup is read-only. Use --dry-run. No changes were made.")
 
 
 def cmd_current(_args):
@@ -622,44 +521,7 @@ def _uok_compile_layout(layout):
         return ["xkbcli", "compile-keymap", "--layout", base]
     return ["xkbcli", "compile-keymap", "--layout", layout]
 
-def _uok_repair_command_for_xkb_registry():
-    sudo = [] if os.geteuid() == 0 else ["sudo"]
-    if shutil.which("apt"):
-        return sudo + ["apt", "install", "--reinstall", "-y", "xkb-data"]
-    if shutil.which("dnf"):
-        return sudo + ["dnf", "reinstall", "-y", "xkeyboard-config"]
-    if shutil.which("pacman"):
-        return sudo + ["pacman", "-S", "--noconfirm", "xkeyboard-config"]
-    if shutil.which("zypper"):
-        return sudo + ["zypper", "install", "-f", "-y", "xkeyboard-config"]
-    return None
-
-def _uok_repair_xkb_registry(yes=False):
-    cmd = _uok_repair_command_for_xkb_registry()
-    if not cmd:
-        print("Automatic repair is not available for this distribution.")
-        print("Please reinstall the package that provides XKB data/rules.")
-        print()
-        print("Known examples:")
-        print("  Debian / Ubuntu: sudo apt install --reinstall -y xkb-data")
-        print("  Fedora:          sudo dnf reinstall -y xkeyboard-config")
-        print("  Arch:            sudo pacman -S xkeyboard-config")
-        print("  openSUSE:        sudo zypper install -f -y xkeyboard-config")
-        return False
-    print("Repair command:")
-    print("  " + " ".join(cmd))
-    print()
-    if not yes:
-        answer = input("Apply this repair now? [y/N] ").strip().lower()
-        if answer not in {"y", "yes", "s", "si", "sí"}:
-            print("Repair cancelled.")
-            return False
-    result = subprocess.run(cmd, check=False)
-    return result.returncode == 0
-
 def cmd_doctor(args):
-    if getattr(args, "repair", False):
-        raise SystemExit("Automatic XKB repair is disabled until a safe migration backend is available. Run doctor without --repair.")
     problems = []
     rules = Path("/usr/share/X11/xkb/rules/evdev.xml")
     dtd = Path("/usr/share/X11/xkb/rules/xkb.dtd")
@@ -743,23 +605,6 @@ def cmd_doctor(args):
                 print(f"{label}: {value}")
     print()
     if problems:
-        if getattr(args, "repair", False):
-            print("Problems found:")
-            for problem in problems:
-                print(f"  - {problem}")
-            print()
-            ok = _uok_repair_xkb_registry(yes=getattr(args, "yes", False))
-            if not ok:
-                print()
-                print("Repair did not complete.")
-                if not args.no_fail:
-                    raise SystemExit(2)
-                return
-            print()
-            print("Repair completed. Rechecking...")
-            print()
-            args.repair = False
-            return cmd_doctor(args)
         print("Problems found:")
         for problem in problems:
             print(f"  - {problem}")
@@ -789,7 +634,7 @@ def main():
   uok activate my_keyboard
   uok activate es
   uok delete my_keyboard
-  uok cleanup-wayland
+  uok cleanup-wayland --dry-run
   uok current
   uok show-keyd
   uok restore
@@ -812,9 +657,8 @@ Command-specific help:
     p = sub.add_parser("delete", help="Delete a configuration")
     p.add_argument("profile", help="Configuration ID or name")
     p.set_defaults(func=cmd_delete)
-    p = sub.add_parser("cleanup-wayland", aliases=["cleanup-orphans"], help="Diagnose orphan/stale UOK GNOME Wayland system layouts (read-only)")
-    p.add_argument("--dry-run", action="store_true", help="Show what would be removed without changing anything")
-    p.add_argument("-y", "--yes", action="store_true", help="Do not ask for confirmation")
+    p = sub.add_parser("cleanup-wayland", help="Diagnose explicitly marked orphan UOK XKB layouts (read-only)")
+    p.add_argument("--dry-run", action="store_true", help="Report marked orphan layouts without changing anything")
     p.set_defaults(func=cmd_cleanup_wayland)
     p = sub.add_parser("current", help="Show the registered active configuration")
     p.set_defaults(func=cmd_current)
@@ -822,13 +666,11 @@ Command-specific help:
     p.set_defaults(func=cmd_show_keyd)
     p = sub.add_parser("restore", help="Restore the last active UrOwnKeyboard configuration")
     p.set_defaults(func=cmd_restore)
-    p = sub.add_parser("editor",aliases=["open-editor","visual-editor","layout-editor"],help="Open the visual keyboard layout editor")
+    p = sub.add_parser("editor",help="Open the visual keyboard layout editor")
     p.set_defaults(func=cmd_editor)
     p = sub.add_parser("doctor", help="Diagnose XKB, GNOME, IBus and keyd state")
     p.add_argument("--system-only",action="store_true",help="Only check global XKB registry/keymap health")
     p.add_argument("--no-fail",action="store_true",help="Print problems but return success")
-    p.add_argument("--repair",action="store_true",help="Unavailable in this transition branch; no system changes are made")
-    p.add_argument("-y","--yes",action="store_true",help="Do not ask for confirmation when used with --repair")
     p.set_defaults(func=cmd_doctor)
     args = parser.parse_args()
     args.func(args)

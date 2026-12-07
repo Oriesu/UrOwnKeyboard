@@ -1,6 +1,6 @@
 # Arquitectura y mantenimiento
 
-> **Rama de transición no invasiva:** las escrituras en el árbol XKB de sistema están bloqueadas. En GNOME Wayland, importar conserva el perfil local; solo se puede reutilizar un registro UOK existente que coincida con el perfil. La limpieza de registros heredados es únicamente de diagnóstico (`--dry-run`) hasta disponer de una migración segura. No ejecutar el script de recuperación antiguo. Esta rama no certifica compatibilidad Wayland.
+> **Rama de desarrollo no invasiva:** UOK no escribe en el árbol XKB de sistema. En GNOME Wayland, los perfiles nuevos se guardan localmente; su activación personalizada está pendiente del backend XKB de usuario. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado. Esta rama no certifica compatibilidad Wayland.
 
 
 ## Componentes principales
@@ -24,9 +24,9 @@
 
 1. **Importar:** `uok import` copia símbolos XKB a `~/.xkb/symbols`, valida la compilación y guarda el JSON en `~/.config/teclado-indicador/profiles`.
 2. **Activar en X11:** si procede, se aplica un archivo keyd; luego se ejecuta XKB. Los fallos keyd no impiden necesariamente aplicar XKB.
-3. **Activar en GNOME Wayland:** UOK solo reutiliza registros XKB UOK existentes que coincidan con el perfil. La instalación global queda bloqueada.
+3. **Activar en GNOME Wayland:** La activación de perfiles personalizados queda bloqueada hasta implementar un backend XKB de usuario.
 4. **Estado visible:** `current-profile.json` almacena la selección registrada y el indicador filtra fuentes técnicas duplicadas de UOK.
-5. **Eliminar:** UOK conserva el perfil cuando detecta recursos globales o referencias GNOME cuya limpieza requeriría una migración.
+5. **Eliminar:** UOK conserva el perfil cuando detecta recursos globales o referencias GNOME que impedirían un borrado seguro.
 
 La extensión GNOME Shell observa `~/.config/teclado-indicador/gnome-wayland-source-request` y gestiona solicitudes de cambio de fuente. Esto no equivale a compatibilidad universal con otros compositores Wayland.
 
@@ -34,7 +34,7 @@ La extensión GNOME Shell observa `~/.config/teclado-indicador/gnome-wayland-sou
 
 El helper `/usr/local/sbin/keyd-aplicar-conf` se ejecuta como administrador mediante una regla sudoers específica. Modifica `/etc/keyd/default.conf` y recarga/reinicia keyd. El backend de registro XKB global para GNOME Wayland está bloqueado en esta rama.
 
-Los adaptadores ya no modifican archivos del panel ni preferencias de visibilidad de IBus. La restauración de cambios heredados requiere una migración selectiva.
+Los adaptadores ya no modifican archivos del panel ni preferencias de visibilidad de IBus.
 
 ## Comprobaciones de desarrollo
 
@@ -69,5 +69,5 @@ Genera un archivo `release/UrOwnKeyboard-dev.tar.gz` con los scripts, los backen
 
 - Añadir pruebas automatizadas y una matriz de escritorios/servidores gráficos en CI.
 - Verificar las versiones declaradas de GNOME Shell y documentar resultados reales por distribución.
-- Validar la convivencia con indicadores nativos y diseñar una migración selectiva de preferencias heredadas.
+- Validar la convivencia con indicadores nativos.
 - Validar en distintas sesiones GNOME Wayland la activación inmediatamente después de registrar una fuente.

@@ -48,14 +48,14 @@ class NativeIndicatorTests(unittest.TestCase):
             self.assertNotIn(marker, text)
         self.assertIn("source.activate()", text)
         meta = json.loads((ROOT / "gnome-extension/metadata.json").read_text())
-        self.assertEqual(meta["uuid"], "hide-input-source@urownkeyboard")
+        self.assertEqual(meta["uuid"], "input-source-bridge@urownkeyboard")
         self.assertIn("Bridge", meta["name"])
 
     def test_installer_does_not_force_extensions(self):
         text = (ROOT / "install.sh").read_text()
         self.assertNotIn("disable-user-extensions", text)
         self.assertNotIn("gnome-extensions enable", text)
-        self.assertIn('gnome-extensions disable "$EXT_UUID"', text)
+        self.assertNotIn("gnome-extensions disable", text)
         self.assertFalse((ROOT / "uok_backends/native_indicators.py").exists())
 
 

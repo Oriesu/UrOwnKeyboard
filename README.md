@@ -1,6 +1,6 @@
 # UrOwnKeyboard (UOK)
 
-> **Rama de transición no invasiva:** las escrituras en el árbol XKB de sistema están bloqueadas. En GNOME Wayland, importar conserva el perfil local; solo se puede reutilizar un registro UOK existente que coincida con el perfil. La limpieza de registros heredados es únicamente de diagnóstico (`--dry-run`) hasta disponer de una migración segura. No ejecutar el script de recuperación antiguo. Esta rama no certifica compatibilidad Wayland.
+> **Rama de desarrollo no invasiva:** UOK no escribe en el árbol XKB de sistema. En GNOME Wayland, los perfiles nuevos se guardan localmente; su activación personalizada está pendiente del backend XKB de usuario. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado. Esta rama no certifica compatibilidad Wayland.
 
 
 **UrOwnKeyboard** es un gestor de distribuciones de teclado personalizadas para Linux. Combina configuraciones **XKB** con remapeos opcionales de **keyd** y ofrece una CLI, un indicador de escritorio y un editor visual GTK.
@@ -21,7 +21,7 @@ El proyecto está en desarrollo. Implementa varias integraciones de escritorio, 
 | Entorno | Implementación existente | Observaciones |
 | --- | --- | --- |
 | GNOME en X11 | Fuentes GNOME/XKB, CLI, editor e indicador | Requiere revisar la integración AppIndicator y la extensión en cada versión |
-| GNOME en Wayland | Integración **experimental** para perfiles XKB personalizados | Registro nuevo bloqueado; reutilización de registros UOK existentes y coincidentes, todavía sin certificar |
+| GNOME en Wayland | Integración **experimental** para perfiles XKB personalizados | Activación personalizada pendiente del backend de usuario |
 | KDE Plasma, XFCE, MATE, Cinnamon y LXQt en X11 | Detección de fuentes y adaptadores de ajustes | Compatibilidad práctica dependiente de versión, distribución y configuración del panel |
 | Otros escritorios Wayland | Sin soporte general garantizado | No se debe asumir que `setxkbmap` cambia el mapa nativo Wayland |
 
@@ -39,7 +39,7 @@ cd UrOwnKeyboard
 ./install.sh
 ```
 
-El script comprueba sintaxis Python y el registro XKB antes de copiar los componentes. Puede solicitar privilegios administrativos. Si actualizas una instalación con la antigua extensión GNOME, cierra sesión y vuelve a entrar para descargar su código anterior. El nuevo puente no se habilita automáticamente.
+El script comprueba sintaxis Python y el registro XKB antes de copiar los componentes. Puede solicitar privilegios administrativos. El puente GNOME no se habilita automáticamente.
 
 No ejecutes el instalador ni importes disposiciones de terceros sin revisar primero los archivos XKB/`keyd.conf` que van a aplicarse.
 

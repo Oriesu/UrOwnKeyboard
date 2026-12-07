@@ -23,39 +23,17 @@ def run(cmd, **kwargs):
 
 
 def profile_system_xkb_id(profile):
-    """Return the technical GNOME/XKB layout id for a UOK profile.
-
-    Use the profile id itself as the system layout id. This mirrors the case
-    that worked in testing (uok_test_wayland): GNOME's technical source and
-    the UOK profile have the same id, while UOK hides the technical source from
-    its own UI. Older patches prefixed non-uok profiles as uok_<id>; those
-    sources are still cleaned up/hidden, but new and reactivated profiles use
-    the profile id directly.
-    """
+    """Return one technical identifier, without guessing historical aliases."""
     profile_id = (profile or {}).get("id") or (profile or {}).get("name") or "profile"
     return safe_id(str(profile_id))
 
 
-def legacy_profile_system_xkb_ids(profile):
-    ids = []
-    existing = (profile or {}).get("system_xkb_id")
-    if existing:
-        ids.append(str(existing))
-    try:
-        canonical = profile_system_xkb_id(profile)
-    except Exception:
-        canonical = None
-    if canonical:
-        ids.append(canonical)
-        if not canonical.startswith("uok_"):
-            ids.append("uok_" + canonical)
-    out = []
-    seen = set()
-    for value in ids:
-        if value and value not in seen:
-            seen.add(value)
-            out.append(value)
-    return out
+def profile_system_xkb_ids(profile):
+    """Exact identifiers only: the current ID and any explicitly recorded ID."""
+    if not profile:
+        return []
+    return sorted({str(value) for value in
+                   (profile.get("id"), profile.get("system_xkb_id")) if value})
 
 
 def _profile_file(profile):
@@ -226,24 +204,7 @@ def _gnome_shell_activate_source(source_type, source_id):
     if result.returncode == 0 and "activated" in (result.stdout or ""):
         return result
 
-    # Some GNOME builds only allow Eval while unsafe_mode is enabled. Try to
-    # enable it just for this activation and restore the previous value. If
-    # the shell rejects Eval entirely, this still fails harmlessly and callers
-    # can fall back to gsettings/log-out.
-    expr_unsafe = (
-        "(() => { "
-        "const old = global.context.unsafe_mode; "
-        "global.context.unsafe_mode = true; "
-        "try { "
-        "const mgr = imports.ui.status.keyboard.getInputSourceManager(); "
-        "const values = Object.values(mgr.inputSources || {}); "
-        f"const src = values.find(s => s && s.type === {st} && s.id === {sid}); "
-        "if (!src) return 'not-found:' + values.map(s => s.type + ':' + s.id).join(','); "
-        "src.activate(); return 'activated'; "
-        "} finally { global.context.unsafe_mode = old; } "
-        "})()"
-    )
-    return _gnome_shell_eval(expr_unsafe)
+    return result
 
 
 def _sync_xwayland_best_effort(source_id):
@@ -323,39 +284,10 @@ def system_xkb_root():
         return "unknown (unable to resolve XKB root)"
 
 
-def _has_uok_marker(text, system_id):
-    start = f"<!-- UOK layout: {system_id} -->"
-    end = f"<!-- /UOK layout: {system_id} -->"
-    blocks = re.findall(re.escape(start) + r"(.*?)" + re.escape(end), text, re.S)
-    return len(blocks) == 1 and f"<name>{system_id}</name>" in blocks[0]
-
-
-def _existing_managed_layout(profile, system_id):
-    """Reuse only an already registered, matching legacy layout, without edits."""
-    try:
-        if not re.fullmatch(r"[a-z0-9_]+", system_id):
-            return False
-        path = system_layout_file(system_id)
-        if path.is_symlink() or not path.is_file():
-            return False
-        text = EVDEV_XML.read_text(encoding="utf-8")
-        if not _has_uok_marker(text, system_id):
-            return False
-        # Reject ambiguous registry IDs and never adopt a native layout.
-        if text.count(f"<name>{system_id}</name>") != 1:
-            return False
-        return system_layout_matches_profile(profile, system_id)
-    except (OSError, UnicodeError):
-        return False
-
-
 def install_profile_as_system_layout(profile):
     if not profile:
         return ActivationResult.fail("Perfil vacío.")
     system_id = profile_system_xkb_id(profile)
-    if _existing_managed_layout(profile, system_id):
-        update_profile_wayland_metadata(profile, system_id)
-        return ActivationResult.ok_result(system_id)
     return ActivationResult.fail(
         SYSTEM_XKB_WRITE_BLOCKED,
         f"Layout: {system_id}; raíz XKB: {system_xkb_root()}",
@@ -443,7 +375,7 @@ def remove_system_layouts(system_ids):
 
 
 def remove_profile_system_layout(profile):
-    ids = legacy_profile_system_xkb_ids(profile)
+    ids = profile_system_xkb_ids(profile)
     if not ids:
         return ActivationResult.ok_result("Sin layout de sistema.")
     result = remove_system_layouts(ids)
@@ -455,6 +387,6 @@ def remove_profile_system_layout(profile):
     if any(("xkb", system_id) in sources for system_id in ids):
         return ActivationResult.fail(
             SYSTEM_XKB_WRITE_BLOCKED,
-            "Existe una referencia GNOME heredada; requiere migración segura.",
+            "Existe una referencia GNOME; se conserva el perfil para no dejar referencias rotas.",
         )
     return ActivationResult.ok_result("No hay referencias GNOME/XKB asociadas.")

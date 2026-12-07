@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 APP_NAME="teclado-indicador"
-EXT_UUID="hide-input-source@urownkeyboard"
+EXT_UUID="input-source-bridge@urownkeyboard"
 echo "Installing dependencias..."
 sudo apt update
 sudo apt install -y python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 zenity gkbd-capplet gnome-shell-extension-appindicator x11-xkb-utils xkb-data libxml2-utils libxkbcommon-tools fonts-noto-core fonts-noto-extra xfconf
@@ -126,13 +126,6 @@ echo "Checking GNOME integration..."
 if command -v gnome-shell >/dev/null 2>&1; then
     echo "Installing local GNOME extension..."
     EXT_DIR="$HOME/.local/share/gnome-shell/extensions/$EXT_UUID"
-    # Replace the legacy extension in place, but never enable it automatically.
-    # An already loaded legacy version must be stopped before copying new code.
-    if [ -d "$EXT_DIR" ]; then
-        if ! gnome-extensions disable "$EXT_UUID" 2>/dev/null; then
-            echo "WARNING: could not disable the legacy UOK extension; log out and back in before using UOK." >&2
-        fi
-    fi
     mkdir -p "$EXT_DIR"
     cp gnome-extension/metadata.json "$EXT_DIR/metadata.json"
     cp gnome-extension/extension.js "$EXT_DIR/extension.js"
@@ -156,5 +149,4 @@ else
     echo "  cat $HOME/.cache/urownkeyboard/indicator.log"
 fi
 echo "Installation complete."
-echo "If upgrading the old GNOME extension, log out and back in before using it."
 echo "Native keyboard indicators are left untouched. The GNOME source bridge is optional."
