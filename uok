@@ -24,7 +24,8 @@ from uok_backends.system_xkb_install import (
     system_xkb_root,
     SYSTEM_XKB_WRITE_BLOCKED,
 )
-from uok_backends import system_sources
+from uok_backends import system_sources, user_xkb
+from uok_backends.system_xkb_install import strict_gnome_sources
 from uok_backends.source_utils import source_id_to_include
 
 HOME = Path.home()
@@ -256,17 +257,7 @@ def cmd_import(args):
     profile_file = PROFILES / f"{layout_id}.json"
     profile_file.write_text(json.dumps(profile, indent=2, ensure_ascii=False))
     if is_gnome_wayland():
-        # On GNOME Wayland, custom XKB profiles must exist as GNOME/system
-        # input sources. Install/add immediately, but keep the visible item as
-        # a UOK profile; the implementation source is hidden from UOK menus.
-        profile["_profile_file"] = str(profile_file)
-        wayland_result = ensure_profile_available_in_gnome(profile)
-        if not wayland_result.ok:
-            print("WARNING: imported, but could not install for GNOME Wayland.", file=sys.stderr)
-            if wayland_result.details:
-                print(wayland_result.details, file=sys.stderr)
-        else:
-            print("GNOME Wayland: if this is the first time you use this custom layout, log out and back in before testing it.")
+        print("Profile saved locally. Use uok publish " + layout_id + " to test user XKB publication.")
     suffix = " with keyd" if dest_keyd else ""
     if layout_id != base_id:
         print(f"Configuration imported as: {layout_id}{suffix}")
@@ -327,10 +318,39 @@ def cmd_activate(args):
     if keyd_warning:
         print(keyd_warning, file=sys.stderr)
 
+def cmd_publish(args):
+    profile = find_profile(args.profile)
+    if not profile:
+        raise SystemExit("Configuration does not exist: " + args.profile)
+    try:
+        sid = user_xkb.publish(profile)
+    except (user_xkb.PublicationError, OSError, KeyError) as exc:
+        raise SystemExit(str(exc))
+    print("Published user XKB layout: " + sid)
+    print("Select it in native GNOME Settings if available. Activation is not verified.")
+
+
+def cmd_unpublish(args):
+    profile = find_profile(args.profile)
+    if not profile:
+        raise SystemExit("Configuration does not exist: " + args.profile)
+    try:
+        sid = user_xkb.unpublish(profile, strict_gnome_sources())
+    except (user_xkb.PublicationError, OSError) as exc:
+        raise SystemExit(str(exc))
+    print("User XKB layout unpublished: " + sid)
+
+
 def cmd_delete(args):
     profile = find_profile(args.profile)
     if not profile:
         raise SystemExit(f"Configuration does not exist: {args.profile}")
+
+    try:
+        if user_xkb.publication_exists(profile):
+            raise SystemExit("Unpublish the user XKB layout before deleting this profile.")
+    except (user_xkb.PublicationError, OSError) as exc:
+        raise SystemExit(str(exc))
 
     if is_gnome_wayland() or profile.get("wayland_ready") or profile.get("system_xkb_id"):
         cleanup = remove_profile_system_layout(profile)
@@ -530,6 +550,10 @@ def cmd_doctor(args):
     print()
     print("== XKB registry ==")
     print(f"Effective XKB root: {system_xkb_root()}")
+    try:
+        print(f"User XKB root: {user_xkb.user_root()}")
+    except user_xkb.PublicationError as exc:
+        print(f"WARNING: {exc}")
     print(f"NOTICE: {SYSTEM_XKB_WRITE_BLOCKED}")
     if not rules.exists():
         problems.append(f"Missing {rules}")
@@ -654,6 +678,12 @@ Command-specific help:
     p = sub.add_parser("activate", help="Activate a UOK configuration or a detected system source")
     p.add_argument("profile", help="UOK configuration ID/name, system source id, label or index")
     p.set_defaults(func=cmd_activate)
+    p = sub.add_parser("publish", help="Publish a profile into user XKB (experimental)")
+    p.add_argument("profile", help="Configuration ID or name")
+    p.set_defaults(func=cmd_publish)
+    p = sub.add_parser("unpublish", help="Remove an owned user XKB publication")
+    p.add_argument("profile", help="Configuration ID or name")
+    p.set_defaults(func=cmd_unpublish)
     p = sub.add_parser("delete", help="Delete a configuration")
     p.add_argument("profile", help="Configuration ID or name")
     p.set_defaults(func=cmd_delete)

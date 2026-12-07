@@ -6,7 +6,7 @@ from pathlib import Path
 from uok_backends.profile_store import load_profiles as profile_store_load_profiles, delete_file_if_safe
 from uok_backends.system_xkb_install import remove_profile_system_layout
 from uok_backends.session import is_gnome_wayland
-from uok_backends.system_xkb_install import ensure_profile_available_in_gnome
+from uok_backends import user_xkb
 
 _APP = None
 
@@ -80,26 +80,7 @@ def importar_configuracion(_):
         profile_file.write_text(json.dumps(profile, indent=2, ensure_ascii=False))
         wayland_note = ""
         if is_gnome_wayland():
-            profile["_profile_file"] = str(profile_file)
-            result = ensure_profile_available_in_gnome(profile)
-            if result.ok:
-                # ensure_profile_available_in_gnome devuelve el ID técnico añadido
-                # a GNOME. Guardarlo explícitamente aquí evita sobrescribir el JSON
-                # actualizado con una copia vieja sin system_xkb_id.
-                profile["system_xkb_id"] = result.message
-                profile["wayland_ready"] = True
-                profile_file.write_text(json.dumps({k:v for k,v in profile.items() if k != "_profile_file"}, indent=2, ensure_ascii=False))
-                wayland_note = " + wayland"
-                try:
-                    notify("UrOwnKeyboard", "Perfil instalado para GNOME Wayland. Si es la primera vez que usas esta distribución, cierra sesión y vuelve a entrar para que GNOME la cargue.")
-                except Exception:
-                    pass
-            else:
-                wayland_note = " (importada, pero no instalada para Wayland)"
-                try:
-                    notify("UrOwnKeyboard", "Imported, but could not install for GNOME Wayland")
-                except Exception:
-                    pass
+            wayland_note = " (saved locally; use uok publish to test user XKB)"
         if layout_id != base_id:
             notify("Keyboard", f"Configuration {name} imported as {layout_id}{wayland_note}")
         else:
@@ -169,6 +150,13 @@ def eliminar_configuracion(_):
     confirm = sh('zenity --question ''--title="Delete configuration" 'f'--text={shlex.quote("Delete configuration “" + profile["name"] + "”?")} '
         '&& echo yes || true')
     if confirm != "yes":
+        return
+    try:
+        if user_xkb.publication_exists(profile):
+            notify("UrOwnKeyboard", "Unpublish the user XKB layout before deleting this profile.")
+            return
+    except (user_xkb.PublicationError, OSError) as exc:
+        notify("UrOwnKeyboard", str(exc))
         return
     if is_gnome_wayland() or profile.get("wayland_ready") or profile.get("system_xkb_id"):
         try:

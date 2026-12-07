@@ -1,5 +1,7 @@
 # Referencia de comandos (CLI)
 
+> **Experimental user XKB backend:** `uok publish ID` publishes a compiled profile under `$XDG_CONFIG_HOME/xkb` (default `~/.config/xkb`). Select it manually in GNOME Settings if it appears. `uok unpublish ID` requires removing the source in GNOME Settings first. No automatic activation or global XKB writes. A pre-existing registry not exclusively owned by UOK is refused.
+
 > **Rama de desarrollo no invasiva:** UOK no escribe en el árbol XKB de sistema. En GNOME Wayland, los perfiles nuevos se guardan localmente; su activación personalizada está pendiente del backend XKB de usuario. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado. Esta rama no certifica compatibilidad Wayland.
 
 

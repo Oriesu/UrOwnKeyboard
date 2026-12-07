@@ -1,0 +1,236 @@
+"""Opt-in user XKB publication. Never writes package-managed XKB files."""
+import fcntl
+import hashlib
+import os
+import re
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from pathlib import Path
+
+
+class PublicationError(RuntimeError):
+    pass
+
+
+def source_id(profile):
+    value = profile.get("id", "")
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9_]{1,100}", value):
+        raise PublicationError("Invalid profile ID")
+    return "uok_" + value
+
+
+def user_root():
+    home = Path.home().resolve()
+    configured = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    if not configured.is_absolute():
+        configured = home / ".config"
+    root = configured / "xkb"
+    # Conservative initial policy: never follow redirects outside the home.
+    if not root.is_relative_to(home) or root.resolve() != root:
+        raise PublicationError("XKB config directory must be a non-symlink path inside HOME")
+    return root
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_file(path):
+    if path.is_symlink():
+        raise PublicationError(f"Refusing symlink: {path}")
+    if not path.exists():
+        return None
+    if not path.is_file():
+        raise PublicationError(f"Not a regular file: {path}")
+    return path.read_bytes()
+
+
+def atomic_write(path, data):
+    if path.is_symlink():
+        raise PublicationError(f"Refusing symlink: {path}")
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+            handle.close()
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def registry_bytes(entries):
+    root = ET.Element("xkbConfigRegistry", version="1.1")
+    root.append(ET.Comment(" UrOwnKeyboard managed registry v1 "))
+    layouts = ET.SubElement(root, "layoutList")
+    for sid, (label, checksum) in sorted(entries.items()):
+        layout = ET.SubElement(layouts, "layout")
+        layout.append(ET.Comment(" sha256:" + checksum + " "))
+        item = ET.SubElement(layout, "configItem")
+        ET.SubElement(item, "name").text = sid
+        ET.SubElement(item, "shortDescription").text = "uok"
+        ET.SubElement(item, "description").text = label
+    ET.indent(root, space="  ")
+    return (b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            b'<!DOCTYPE xkbConfigRegistry SYSTEM "xkb.dtd">\n'
+            + ET.tostring(root, encoding="utf-8") + b"\n")
+
+
+def read_registry(path):
+    raw = read_file(path)
+    if raw is None:
+        return {}, None
+    try:
+        root = ET.fromstring(raw, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
+        entries = {}
+        for layout in root.findall("./layoutList/layout"):
+            sid = layout.findtext("configItem/name")
+            label = layout.findtext("configItem/description")
+            marker = next((child.text or "" for child in layout if child.tag is ET.Comment), "")
+            match = re.fullmatch(r" sha256:([a-f0-9]{64}) ", marker)
+            if not sid or not re.fullmatch(r"uok_[a-z0-9_]{1,100}", sid) or not label or not match or sid in entries:
+                raise ValueError("invalid entry")
+            entries[sid] = (label, match.group(1))
+        if raw != registry_bytes(entries):
+            raise ValueError("registry is not exactly UOK-generated")
+        return entries, raw
+    except (ET.ParseError, ValueError) as exc:
+        raise PublicationError("Existing user evdev.xml is not exclusively managed by UOK; no changes made") from exc
+
+
+@contextmanager
+def locked_root(root):
+    root = Path(root)
+    if root.resolve() != root:
+        raise PublicationError("Refusing redirected XKB root")
+    for path in (root, root / "symbols", root / "rules"):
+        if path.is_symlink():
+            raise PublicationError(f"Refusing symlink: {path}")
+        path.mkdir(parents=True, exist_ok=True)
+        if path.stat().st_uid != os.getuid():
+            raise PublicationError(f"Directory is not owned by current user: {path}")
+    lock = root / ".uok.lock"
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+def validate(root, sid, data):
+    with tempfile.TemporaryDirectory(prefix="uok-xkb-") as directory:
+        stage = Path(directory)
+        (stage / "symbols").mkdir()
+        (stage / "symbols" / sid).write_bytes(data)
+        try:
+            result = subprocess.run(
+                ["xkbcli", "compile-keymap", "--include", str(stage),
+                 "--include-defaults", "--layout", sid],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise PublicationError(f"Cannot validate XKB with xkbcli: {exc}") from exc
+        if result.returncode:
+            raise PublicationError("XKB compilation failed: " + result.stderr.strip()[:2000])
+
+
+def _check_owned(entries, sid, target):
+    current = read_file(target)
+    if sid in entries:
+        if current is None or digest(current) != entries[sid][1]:
+            raise PublicationError(f"Published symbols changed or missing: {sid}")
+    elif current is not None:
+        raise PublicationError(f"Existing symbols file is not owned by UOK: {sid}")
+    return current
+
+
+def _restore(path, previous):
+    if previous is None:
+        path.unlink(missing_ok=True)
+    else:
+        atomic_write(path, previous)
+
+
+def publish(profile):
+    sid = source_id(profile)
+    root = user_root()
+    data = Path(profile["xkb_file"]).read_bytes()
+    if not data:
+        raise PublicationError("Empty XKB symbols file")
+    label = str(profile.get("name") or profile["id"])
+    if any(ord(ch) < 32 for ch in label):
+        raise PublicationError("Invalid profile name for XML")
+    # Reject known collisions even if a user overlay would shadow the file.
+    for directory in (Path("/usr/share/X11/xkb/symbols"), Path("/etc/xkb/symbols"),
+                      Path.home() / ".xkb/symbols"):
+        path = directory / sid
+        if path.exists() or path.is_symlink():
+            raise PublicationError(f"Layout ID already exists outside the user registry: {path}")
+    validate(root, sid, data)
+    with locked_root(root):
+        registry = root / "rules/evdev.xml"
+        target = root / "symbols" / sid
+        entries, previous_xml = read_registry(registry)
+        previous = _check_owned(entries, sid, target)
+        entries[sid] = (label, digest(data))
+        new_xml = registry_bytes(entries)
+        if previous == data and previous_xml == new_xml:
+            return sid
+        # Both files are individually atomic. On ordinary failure restore symbols;
+        # after a process crash any mismatch is refused instead of guessed.
+        atomic_write(target, data)
+        try:
+            atomic_write(registry, new_xml)
+        except Exception:
+            _restore(target, previous)
+            raise
+    return sid
+
+
+def publication_exists(profile):
+    root = user_root()
+    sid = source_id(profile)
+    target = root / "symbols" / sid
+    if root.is_symlink() or target.parent.is_symlink() or (root / "rules").is_symlink():
+        raise PublicationError("Refusing redirected user XKB paths")
+    if target.exists() or target.is_symlink():
+        return True
+    # A missing symbols file must not allow deletion of a referenced profile.
+    registry = root / "rules/evdev.xml"
+    raw = read_file(registry)
+    if raw is None:
+        return False
+    try:
+        tree = ET.fromstring(raw)
+        return any(item.text == sid for item in tree.findall("./layoutList/layout/configItem/name"))
+    except ET.ParseError as exc:
+        raise PublicationError("Cannot inspect user XKB registry") from exc
+
+
+def unpublish(profile, configured_sources):
+    sid = source_id(profile)
+    if configured_sources is None:
+        raise PublicationError("GNOME sources unknown; cannot safely unpublish")
+    if any(kind == "xkb" and (value == sid or value.startswith(sid + "+")) for kind, value in configured_sources):
+        raise PublicationError("Remove this source in GNOME Settings before unpublishing")
+    root = user_root()
+    with locked_root(root):
+        registry = root / "rules/evdev.xml"
+        target = root / "symbols" / sid
+        entries, previous_xml = read_registry(registry)
+        previous = _check_owned(entries, sid, target)
+        if sid not in entries:
+            return sid
+        del entries[sid]
+        if entries:
+            atomic_write(registry, registry_bytes(entries))
+        else:
+            registry.unlink()
+        try:
+            target.unlink()
+        except Exception:
+            _restore(registry, previous_xml)
+            raise
+    return sid
