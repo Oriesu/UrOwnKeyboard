@@ -1,5 +1,7 @@
 # Incidencias pendientes
 
+**Nota de alcance (pre-1.0):** se conserva este registro histórico como evidencia de la incidencia. No se desarrollará un migrador para instalaciones experimentales anteriores; la única instalación de desarrollo se limpiará por separado. Los criterios de seguridad para futuras actualizaciones y desinstalaciones siguen vigentes.
+
 ## UOK-2026-11-25 — Bloqueo crítico de la actualización de xkb-data 2.46
 
 **Estado:** causa del bloqueo confirmada; reparación local verificada incluso tras reiniciar; corrección de UOK y recuperación funcional de los perfiles pendientes.
@@ -54,7 +56,7 @@ No restaurar íntegramente el árbol XKB anterior ni reintroducir las copias .ba
 - [ ] Guardar backups y metadatos en una ubicación externa al árbol gestionado por el paquete.
 - [ ] Detectar dinámicamente la raíz XKB y los cambios de versión, incluidos enlaces simbólicos, sin reemplazarlos.
 - [ ] Investigar ubicaciones XKB externas compatibles con cada compositor y escritorio; validar activación, enumeración y persistencia, especialmente en GNOME Wayland. No asumir que las rutas de usuario son suficientes en todos los entornos.
-- [ ] Diseñar una migración reversible de registros heredados, con comprobación de propiedad, manifiesto de archivos UOK y modo dry-run. No retirar archivos personalizados de terceros ni restaurar reglas oficiales antiguas sobre una versión nueva.
+- [ ] Diseñar la gestión reversible de los recursos del nuevo backend de usuario, con comprobación de propiedad y manifiesto de archivos UOK. No retirar archivos personalizados de terceros ni restaurar reglas oficiales antiguas sobre una versión nueva.
 - [ ] Añadir diagnóstico no destructivo a uok doctor para detectar residuos que puedan bloquear actualizaciones.
 - [ ] Añadir pruebas de regresión de la transición directorio a symlink, actualización de paquete, conservación de perfiles y ausencia de escrituras de backups dentro de XKB; comprobar también X11 y Wayland.
 - [ ] Verificar la actualización en un entorno aislado con paquetes reales antes de considerar resuelta la incidencia.
@@ -72,7 +74,7 @@ No restaurar íntegramente el árbol XKB anterior ni reintroducir las copias .ba
 | --- | --- |
 | Instalación limpia con XKB anterior y con XKB 2.46+ | Instalar y activar perfiles sin generar residuos que bloqueen el gestor de paquetes. |
 | Actualización de xkb-data con UOK instalado, tanto dentro de una versión de Ubuntu como durante un cambio de distribución | Completar la transacción, sin paquetes sin configurar; preservar datos y poder reconstruir integraciones compatibles. |
-| Transición de directorio a enlace simbólico con residuos heredados | Detectar y ofrecer migración selectiva y reversible antes de la actualización; preservar archivos de terceros. |
+| Transición de directorio a enlace simbólico con residuos heredados | Diagnosticar sin modificar los residuos; garantizar que la nueva instalación no los genera y preservar archivos de terceros. |
 | Actualización que reemplaza reglas/símbolos oficiales | No restaurar ciegamente backups antiguos; regenerar solo integraciones propias a partir del estado vigente. |
 | Actualización interrumpida y posterior reparación de dpkg | No ejecutar escrituras concurrentes ni agravar el estado; permitir diagnóstico y recuperación manual segura. |
 | Reinicio, cierre de sesión y cambio de escritorio tras actualización | Verificar perfiles, fuentes estándar, remapeos y persistencia en GNOME, KDE y Cinnamon, en X11 y Wayland cuando estén disponibles. |

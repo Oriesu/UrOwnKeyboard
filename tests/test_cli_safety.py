@@ -36,20 +36,21 @@ class CliSafetyTests(unittest.TestCase):
     def test_cleanup_refuses_mutation(self):
         remove = Mock()
         with patch.dict(self.cli, {
-            "_uok_cleanup_wayland_candidates": lambda: (["uok_test"], {"uok_test": ["legacy"]}),
+            "_uok_cleanup_wayland_candidates": lambda: (["marked"], {"marked": ["orphan"]}),
             "run_capture": remove,
-        }):
+        }), patch("subprocess.run", side_effect=AssertionError("unexpected external command")), patch("subprocess.Popen", side_effect=AssertionError("unexpected external process")):
             self.cli["cmd_cleanup_wayland"](SimpleNamespace(dry_run=True, yes=True))
             with self.assertRaises(SystemExit):
                 self.cli["cmd_cleanup_wayland"](SimpleNamespace(dry_run=False, yes=True))
         remove.assert_not_called()
 
 
-    def test_old_repair_option_is_rejected(self):
-        with patch("sys.argv", ["uok", "doctor", "--repair"]):
-            with self.assertRaises(SystemExit) as exc:
-                self.cli["main"]()
-        self.assertEqual(exc.exception.code, 2)
+    def test_removed_cli_options_are_rejected(self):
+        for args in (["doctor", "--repair"], ["cleanup-orphans"], ["cleanup-wayland", "-y"], ["open-editor"]):
+            with self.subTest(args=args), patch("sys.argv", ["uok"] + args):
+                with self.assertRaises(SystemExit) as exc:
+                    self.cli["main"]()
+                self.assertEqual(exc.exception.code, 2)
 
     def test_deduplication_uses_explicit_registration_only(self):
         profiles = [{"id": "es"}, {"id": "custom", "system_xkb_id": "uok_custom"}]

@@ -25,7 +25,6 @@ class SystemXkbSafetyTests(unittest.TestCase):
         patch.object(xkb, "SYSTEM_SYMBOLS_DIR", self.symbols).start()
         patch.object(xkb, "EVDEV_XML", self.rules).start()
         self.run = patch.object(xkb, "run").start()
-        self.metadata = patch.object(xkb, "update_profile_wayland_metadata").start()
 
     def test_new_global_install_blocked(self):
         self.assertFalse(xkb.install_profile_as_system_layout(self.profile).ok)
@@ -46,7 +45,6 @@ class SystemXkbSafetyTests(unittest.TestCase):
         (self.symbols / "test").write_text(self.local.read_text())
         self.rules.write_text("<!-- UOK layout: test --><name>test</name><!-- /UOK layout: test -->")
         self.assertFalse(xkb.install_profile_as_system_layout(self.profile).ok)
-        self.metadata.assert_not_called()
         self.run.assert_not_called()
 
     def test_symlink_root_is_resolved_without_writing(self):

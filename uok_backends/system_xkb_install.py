@@ -1,5 +1,4 @@
 import ast
-import json
 import os
 import re
 import shlex
@@ -13,9 +12,6 @@ GNOME_SCHEMA = "org.gnome.desktop.input-sources"
 GNOME_KEY = "sources"
 SYSTEM_SYMBOLS_DIR = Path("/usr/share/X11/xkb/symbols")
 EVDEV_XML = Path("/usr/share/X11/xkb/rules/evdev.xml")
-CONFIG = Path.home() / ".config" / "teclado-indicador"
-PROFILES = CONFIG / "profiles"
-CURRENT_PROFILE = CONFIG / "current-profile.json"
 
 
 def run(cmd, **kwargs):
@@ -36,81 +32,8 @@ def profile_system_xkb_ids(profile):
                    (profile.get("id"), profile.get("system_xkb_id")) if value})
 
 
-def _profile_file(profile):
-    path = (profile or {}).get("_profile_file")
-    if path:
-        return Path(path).expanduser()
-    profile_id = (profile or {}).get("id")
-    if profile_id:
-        return PROFILES / f"{profile_id}.json"
-    return None
-
-
-def update_profile_wayland_metadata(profile, system_id):
-    profile = dict(profile or {})
-    profile["system_xkb_id"] = system_id
-    profile["wayland_ready"] = True
-    path = _profile_file(profile)
-    if path is not None:
-        try:
-            data = dict(profile)
-            data.pop("_profile_file", None)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-        except Exception:
-            pass
-    return profile
-
-
 def system_layout_file(system_id):
     return SYSTEM_SYMBOLS_DIR / system_id
-
-
-def is_system_layout_installed(system_id):
-    if not system_layout_file(system_id).exists():
-        return False
-    try:
-        text = EVDEV_XML.read_text(encoding="utf-8", errors="ignore")
-    except Exception:
-        return False
-    return f"<name>{system_id}</name>" in text
-
-
-def system_layout_matches_profile(profile, system_id):
-    """Return True only when the installed symbols file matches the profile file.
-
-    GNOME Wayland uses /usr/share/X11/xkb/symbols/<system_id>, not the
-    profile copy in ~/.xkb. If the user edits/recreates a profile with the same
-    ID, the system file can be stale even though Show full configuration reads
-    the new profile file correctly. In that case activating the hidden GNOME
-    source applies the old layout.
-    """
-    try:
-        src = Path((profile or {}).get("xkb_file", "")).expanduser()
-        dst = system_layout_file(system_id)
-        if not src.exists() or not dst.exists():
-            return False
-        return src.read_bytes() == dst.read_bytes()
-    except Exception:
-        return False
-
-
-def _literal_gsettings_sources(raw):
-    try:
-        value = ast.literal_eval((raw or "").strip())
-    except Exception:
-        return []
-    out = []
-    if not isinstance(value, (list, tuple)):
-        return out
-    for item in value:
-        try:
-            source_type, source_id = item[0], item[1]
-        except Exception:
-            continue
-        if source_type and source_id:
-            out.append((str(source_type), str(source_id)))
-    return out
 
 
 def strict_gnome_sources():
@@ -315,38 +238,6 @@ def activate_profile_gnome_wayland(profile):
         return activated
     return ActivationResult.ok_result(system_id)
 
-
-
-def remove_gnome_source(source_id):
-    sources = strict_gnome_sources()
-    if sources is None:
-        return ActivationResult.fail("No se pudo consultar la lista de fuentes GNOME.")
-    target = ("xkb", source_id)
-    if target not in sources:
-        return ActivationResult.ok_result("Fuente GNOME no estaba añadida.")
-    current_index = 0
-    try:
-        cur = run(["gsettings", "get", GNOME_SCHEMA, "current"])
-        m = re.search(r"(\d+)", cur.stdout or "")
-        if m:
-            current_index = int(m.group(1))
-    except Exception:
-        current_index = 0
-    removed_index = sources.index(target)
-    new_sources = [item for item in sources if item != target]
-    result = run(["gsettings", "set", GNOME_SCHEMA, GNOME_KEY, _sources_literal(new_sources)])
-    if result.returncode != 0:
-        return ActivationResult.fail("No se pudo quitar la fuente de GNOME.", result.stderr or result.stdout)
-    if new_sources:
-        new_current = min(current_index, len(new_sources) - 1)
-        if removed_index <= current_index:
-            new_current = max(0, current_index - 1)
-        run(["gsettings", "set", GNOME_SCHEMA, "current", str(new_current)])
-    return ActivationResult.ok_result("Fuente GNOME eliminada.")
-
-
-def remove_system_layout(system_id):
-    return remove_system_layouts([system_id])
 
 
 def remove_system_layouts(system_ids):

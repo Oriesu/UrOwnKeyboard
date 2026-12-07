@@ -17,11 +17,10 @@ La utilidad instalada es `uok` (también puedes ejecutar `python3 ./uok` desde e
 | `uok show-keyd` | Muestra el contenido del `keyd.conf` asociado al perfil registrado, si existe. |
 | `uok restore` | Vuelve a aplicar el perfil UOK guardado; sin perfil propio, intenta desactivar los remapeos keyd. **No reconstruye automáticamente los ajustes previos del escritorio.** |
 | `uok editor` | Abre el editor visual GTK en una sesión gráfica. |
-| `uok cleanup-wayland --dry-run` | Diagnostica registros XKB UOK huérfanos/antiguos. La ejecución destructiva está bloqueada en esta rama. |
+| `uok cleanup-wayland --dry-run` | Diagnostica registros XKB marcados por UOK sin perfil asociado. La ejecución destructiva está bloqueada en esta rama. |
 | `uok doctor [--system-only] [--no-fail]` | Diagnostica el registro XKB, compilación, sesión, GNOME, IBus y keyd. |
 
 
-**Comandos ya no disponibles:** `current-keyd` (usa `show-keyd`) y `show` (usa `current` y `show-keyd`).
 
 ## Crear y activar un perfil
 
@@ -65,7 +64,7 @@ uok cleanup-wayland --dry-run
 
 Cerrar sesión no habilita la activación de perfiles personalizados en esta rama.
 
-## Limpieza de duplicados y perfiles antiguos
+## Diagnóstico de registros sin perfil
 
 ```bash
 uok cleanup-wayland --dry-run
