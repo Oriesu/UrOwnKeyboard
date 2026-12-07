@@ -1,5 +1,8 @@
 # Instalación, mantenimiento y recuperación
 
+> **Rama de transición no invasiva:** las escrituras en el árbol XKB de sistema están bloqueadas. En GNOME Wayland, importar conserva el perfil local; solo se puede reutilizar un registro UOK existente que coincida con el perfil. La limpieza de registros heredados es únicamente de diagnóstico (`--dry-run`) hasta disponer de una migración segura. No ejecutar el script de recuperación antiguo. Esta rama no certifica compatibilidad Wayland.
+
+
 ## Antes de instalar
 
 `install.sh` está pensado para Debian/Ubuntu y derivadas con `apt` y `systemd`, y **modifica el sistema**. Entre otras operaciones:

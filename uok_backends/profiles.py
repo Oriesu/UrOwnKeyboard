@@ -170,12 +170,17 @@ def eliminar_configuracion(_):
         '&& echo yes || true')
     if confirm != "yes":
         return
+    if is_gnome_wayland() or profile.get("wayland_ready") or profile.get("system_xkb_id"):
+        try:
+            cleanup = remove_profile_system_layout(profile)
+        except Exception as exc:
+            notify("UrOwnKeyboard", f"Eliminación bloqueada; perfil conservado: {exc}")
+            return
+        if not cleanup.ok:
+            notify("UrOwnKeyboard", f"Eliminación bloqueada; perfil conservado: {cleanup.message}")
+            return
     if not uok_safe_before_delete_profile(profile):
         return
-    try:
-        remove_profile_system_layout(profile)
-    except Exception:
-        pass
     borrar_si_seguro(profile.get("xkb_file"))
     borrar_si_seguro(profile.get("keyd_conf"))
     profile_file = Path(profile["_profile_file"]).resolve()

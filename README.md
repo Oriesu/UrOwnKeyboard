@@ -1,5 +1,8 @@
 # UrOwnKeyboard (UOK)
 
+> **Rama de transición no invasiva:** las escrituras en el árbol XKB de sistema están bloqueadas. En GNOME Wayland, importar conserva el perfil local; solo se puede reutilizar un registro UOK existente que coincida con el perfil. La limpieza de registros heredados es únicamente de diagnóstico (`--dry-run`) hasta disponer de una migración segura. No ejecutar el script de recuperación antiguo. Esta rama no certifica compatibilidad Wayland.
+
+
 **UrOwnKeyboard** es un gestor de distribuciones de teclado personalizadas para Linux. Combina configuraciones **XKB** con remapeos opcionales de **keyd** y ofrece una CLI, un indicador de escritorio y un editor visual GTK.
 
 El proyecto está en desarrollo. Implementa varias integraciones de escritorio, pero **la presencia de código para un entorno no equivale a compatibilidad verificada en todas sus versiones**.

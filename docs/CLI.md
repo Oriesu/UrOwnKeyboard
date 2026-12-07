@@ -1,5 +1,8 @@
 # Referencia de comandos (CLI)
 
+> **Rama de transición no invasiva:** las escrituras en el árbol XKB de sistema están bloqueadas. En GNOME Wayland, importar conserva el perfil local; solo se puede reutilizar un registro UOK existente que coincida con el perfil. La limpieza de registros heredados es únicamente de diagnóstico (`--dry-run`) hasta disponer de una migración segura. No ejecutar el script de recuperación antiguo. Esta rama no certifica compatibilidad Wayland.
+
+
 La utilidad instalada es `uok` (también puedes ejecutar `python3 ./uok` desde el repositorio). Usa `uok --help` o `uok <comando> -h` para consultar la sintaxis exacta de tu versión.
 
 ## Comandos disponibles
@@ -14,7 +17,7 @@ La utilidad instalada es `uok` (también puedes ejecutar `python3 ./uok` desde e
 | `uok show-keyd` | Muestra el contenido del `keyd.conf` asociado al perfil registrado, si existe. |
 | `uok restore` | Vuelve a aplicar el perfil UOK guardado; sin perfil propio, intenta desactivar los remapeos keyd. **No reconstruye automáticamente los ajustes previos del escritorio.** |
 | `uok editor` | Abre el editor visual GTK en una sesión gráfica. |
-| `uok cleanup-wayland [--dry-run] [-y]` | Localiza y, con confirmación, elimina registros XKB UOK huérfanos/antiguos de GNOME Wayland. |
+| `uok cleanup-wayland --dry-run` | Diagnostica registros XKB UOK huérfanos/antiguos. La ejecución destructiva está bloqueada en esta rama. |
 | `uok doctor [--system-only] [--no-fail] [--repair] [-y]` | Diagnostica el registro XKB, compilación, sesión, GNOME, IBus y keyd. |
 
 Alias implementados: `cleanup-orphans` para `cleanup-wayland`, y `open-editor`, `visual-editor`, `layout-editor` para `editor`.

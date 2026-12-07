@@ -25,6 +25,8 @@ from uok_backends.system_xkb_install import (
     legacy_profile_system_xkb_ids,
     system_layout_file,
     EVDEV_XML,
+    system_xkb_root,
+    SYSTEM_XKB_WRITE_BLOCKED,
 )
 from uok_backends import system_sources
 from uok_backends.source_utils import source_id_to_include
@@ -343,11 +345,10 @@ def cmd_delete(args):
     if not profile:
         raise SystemExit(f"Configuration does not exist: {args.profile}")
 
-    cleanup_warning = None
     if is_gnome_wayland() or profile.get("wayland_ready") or profile.get("system_xkb_id"):
         cleanup = remove_profile_system_layout(profile)
         if not cleanup.ok:
-            cleanup_warning = cleanup.details or cleanup.message
+            raise SystemExit(f"Deletion blocked; local profile preserved: {cleanup.message}\n{cleanup.details or ''}")
 
     delete_file_if_safe(profile.get("xkb_file"))
     delete_file_if_safe(profile.get("keyd_conf"))
@@ -360,9 +361,6 @@ def cmd_delete(args):
         except Exception:
             pass
     print(f"Configuration deleted: {profile['name']}")
-    if cleanup_warning:
-        print("WARNING: The profile was deleted, but the GNOME Wayland system layout could not be fully cleaned:", file=sys.stderr)
-        print(cleanup_warning, file=sys.stderr)
     refresh_graphical_indicator()
 
 
@@ -483,35 +481,7 @@ def cmd_cleanup_wayland(args):
         print("Dry run only. Nothing was removed.")
         return
 
-    if not getattr(args, "yes", False):
-        answer = input("Remove these orphan/stale Wayland layouts now? [y/N] ").strip().lower()
-        if answer not in {"y", "yes", "s", "si", "sí"}:
-            print("Cleanup cancelled.")
-            return
-
-    warnings = []
-    for system_id in ids:
-        result = remove_gnome_source(system_id)
-        if not result.ok:
-            warnings.append(f"{system_id}: {result.details or result.message}")
-
-    privileged_ids = []
-    marker_ids = _uok_evdev_marker_ids()
-    plain_ids = _uok_evdev_plain_ids()
-    for system_id in ids:
-        if system_id in marker_ids or system_id in plain_ids or system_layout_file(system_id).exists():
-            privileged_ids.append(system_id)
-    if privileged_ids:
-        result = remove_system_layouts(privileged_ids)
-        if not result.ok:
-            warnings.append(result.details or result.message)
-
-    if warnings:
-        print("Cleanup completed with warnings:", file=sys.stderr)
-        for warning in warnings:
-            print("  - " + warning, file=sys.stderr)
-    else:
-        print("Cleanup completed.")
+    raise SystemExit("Cleanup is read-only until a safe migration backend is available. No changes were made.")
 
 
 def cmd_current(_args):
@@ -695,6 +665,8 @@ def cmd_doctor(args):
     print("====================")
     print()
     print("== XKB registry ==")
+    print(f"Effective XKB root: {system_xkb_root()}")
+    print(f"NOTICE: {SYSTEM_XKB_WRITE_BLOCKED}")
     if not rules.exists():
         problems.append(f"Missing {rules}")
         print(f"ERROR: missing {rules}")

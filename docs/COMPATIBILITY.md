@@ -1,5 +1,8 @@
 # Compatibilidad y sesiones gráficas
 
+> **Rama de transición no invasiva:** las escrituras en el árbol XKB de sistema están bloqueadas. En GNOME Wayland, importar conserva el perfil local; solo se puede reutilizar un registro UOK existente que coincida con el perfil. La limpieza de registros heredados es únicamente de diagnóstico (`--dry-run`) hasta disponer de una migración segura. No ejecutar el script de recuperación antiguo. Esta rama no certifica compatibilidad Wayland.
+
+
 ## Alcance
 
 UrOwnKeyboard utiliza **XKB** para definir caracteres y, cuando se configura, **keyd** para remapeos físicos. No todos los servidores gráficos ni los escritorios gestionan el cambio de fuente de entrada del mismo modo.
