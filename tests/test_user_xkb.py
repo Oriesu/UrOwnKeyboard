@@ -1,3 +1,4 @@
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,14 +21,18 @@ class UserXkbTests(unittest.TestCase):
         self.registry = self.root / "rules/evdev.xml"
         self.addCleanup(patch.stopall)
         patch("pathlib.Path.home", return_value=self.home).start()
-        patch.dict("os.environ", {"XDG_CONFIG_HOME": str(self.home / ".config")}).start()
+        patch.dict("os.environ", {"HOME": str(self.home), "XDG_CONFIG_HOME": str(self.home / ".config")}).start()
+        self.real_validate = user_xkb.validate
+        self.real_validate_live = user_xkb.validate_live
         self.validate = patch.object(user_xkb, "validate").start()
+        self.validate_live = patch.object(user_xkb, "validate_live").start()
 
     def test_publish_idempotent_and_unpublish(self):
         self.assertEqual(user_xkb.publish(self.profile), self.sid)
         xml = self.registry.read_bytes()
         self.assertIn(b"Test &amp; UOK", xml)
         self.assertTrue(user_xkb.publication_exists(self.profile))
+        self.assertEqual(user_xkb.published_source_id(self.profile), self.sid)
         user_xkb.publish(self.profile)
         self.assertEqual(self.registry.read_bytes(), xml)
         user_xkb.unpublish(self.profile, [])
@@ -90,3 +95,25 @@ class UserXkbTests(unittest.TestCase):
                 user_xkb.publish(self.profile)
         self.assertFalse(self.target.exists())
         self.assertFalse(self.registry.exists())
+
+    def test_failed_live_compile_rolls_back_both_files(self):
+        self.validate_live.side_effect = user_xkb.PublicationError("failed")
+        with self.assertRaises(user_xkb.PublicationError):
+            user_xkb.publish(self.profile)
+        self.assertFalse(self.registry.exists())
+        self.assertFalse(self.target.exists())
+
+    def test_two_publications_preserve_other_entries(self):
+        user_xkb.publish(self.profile)
+        other = dict(self.profile, id="test_uxkb_92", name="Other")
+        other_id = user_xkb.publish(other)
+        user_xkb.unpublish(self.profile, [])
+        self.assertEqual(user_xkb.published_source_id(other), other_id)
+        self.assertFalse(self.target.exists())
+
+    @unittest.skipUnless(shutil.which("xkbcli"), "xkbcli not installed")
+    def test_real_xkbcli_compiles_before_and_after_publication(self):
+        self.validate.side_effect = self.real_validate
+        self.validate_live.side_effect = self.real_validate_live
+        self.assertEqual(user_xkb.publish(self.profile), self.sid)
+        self.assertTrue(self.target.exists())

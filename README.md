@@ -1,8 +1,8 @@
 # UrOwnKeyboard (UOK)
 
-> **Experimental user XKB backend:** `uok publish ID` publishes a compiled profile under `$XDG_CONFIG_HOME/xkb` (default `~/.config/xkb`). Select it manually in GNOME Settings if it appears. `uok unpublish ID` requires removing the source in GNOME Settings first. No automatic activation or global XKB writes. A pre-existing registry not exclusively owned by UOK is refused.
+> **Backend XKB de usuario experimental:** `uok publish ID` valida y publica un perfil bajo `$XDG_CONFIG_HOME/xkb` (por defecto `~/.config/xkb`). La selección se realiza manualmente en los ajustes nativos de GNOME si aparece. `uok unpublish ID` exige retirar antes la fuente de GNOME. No hay activación automática ni escrituras XKB globales. Se rechazan registros XML preexistentes que no sean exclusivamente de UOK. [Protocolo de pruebas](docs/USER_XKB.md).
 
-> **Rama de desarrollo no invasiva:** UOK no escribe en el árbol XKB de sistema. En GNOME Wayland, los perfiles nuevos se guardan localmente; su activación personalizada está pendiente del backend XKB de usuario. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado. Esta rama no certifica compatibilidad Wayland.
+> **Rama de desarrollo no invasiva:** UOK no escribe en el árbol XKB de sistema. En GNOME Wayland, los perfiles nuevos se guardan localmente; su publicación de usuario es experimental y la activación automática está pendiente de validación. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado. Esta rama no certifica compatibilidad Wayland.
 
 
 **UrOwnKeyboard** es un gestor de distribuciones de teclado personalizadas para Linux. Combina configuraciones **XKB** con remapeos opcionales de **keyd** y ofrece una CLI, un indicador de escritorio y un editor visual GTK.

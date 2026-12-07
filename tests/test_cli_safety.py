@@ -27,7 +27,7 @@ class CliSafetyTests(unittest.TestCase):
             "is_gnome_wayland": lambda: True,
             "remove_profile_system_layout": cleanup,
             "delete_file_if_safe": delete,
-        }):
+        }), patch("uok_backends.user_xkb.publication_exists", return_value=False):
             with self.assertRaises(SystemExit):
                 self.cli["cmd_delete"](SimpleNamespace(profile="test"))
         cleanup.assert_called_once_with(profile)

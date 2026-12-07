@@ -59,6 +59,13 @@ def ensure_dirs():
     USER_XKB.mkdir(parents=True, exist_ok=True)
 
 def validate_xkb(layout_id):
+    if is_gnome_wayland():
+        try:
+            sid = user_xkb.source_id({"id": layout_id})
+            user_xkb.validate(user_xkb.user_root(), sid, (USER_XKB / layout_id).read_bytes())
+            return True, ""
+        except (user_xkb.PublicationError, OSError) as exc:
+            return False, str(exc)
     with tempfile.NamedTemporaryFile(prefix="uok-xkb-", suffix=".xkm") as tmp:
         cmd = (f'setxkbmap -I"{HOME}/.xkb" -layout {shlex.quote(layout_id)} -print '
             f'| xkbcomp -I"{HOME}/.xkb" -w 0 - {shlex.quote(tmp.name)}')
@@ -218,7 +225,12 @@ def cmd_list(_args):
             marker = "* " if profile.get("id") == current_id else "  "
             keyd_mark = " + keyd" if profile.get("keyd_conf") else ""
             wayland_mark = " + wayland" if profile.get("wayland_ready") or profile.get("system_xkb_id") else ""
-            print(f"{marker}{profile.get('id')} — {profile.get('name')}{keyd_mark}{wayland_mark}")
+            try:
+                published = user_xkb.published_source_id(profile)
+                publication_mark = f" + user-xkb ({published})" if published else ""
+            except (user_xkb.PublicationError, OSError):
+                publication_mark = " [user XKB state unknown]"
+            print(f"{marker}{profile.get('id')} — {profile.get('name')}{keyd_mark}{wayland_mark}{publication_mark}")
     else:
         print("UOK profiles: none imported.")
 
@@ -656,6 +668,8 @@ def main():
   uok import --name "My keyboard" --xkb ./my_keyboard
   uok import --name "My keyboard" --xkb ./my_keyboard --keyd ./my_keyboard.keyd.conf
   uok activate my_keyboard
+  uok publish my_keyboard
+  uok unpublish my_keyboard
   uok activate es
   uok delete my_keyboard
   uok cleanup-wayland --dry-run

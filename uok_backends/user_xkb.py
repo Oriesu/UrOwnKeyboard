@@ -127,13 +127,26 @@ def validate(root, sid, data):
         try:
             result = subprocess.run(
                 ["xkbcli", "compile-keymap", "--include", str(stage),
-                 "--include-defaults", "--layout", sid],
+                 "--include-defaults", "--rules", "evdev", "--layout", sid],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=30,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise PublicationError(f"Cannot validate XKB with xkbcli: {exc}") from exc
         if result.returncode:
             raise PublicationError("XKB compilation failed: " + result.stderr.strip()[:2000])
+
+
+def validate_live(sid):
+    """Compile using the normal lookup paths, not the staging directory."""
+    try:
+        result = subprocess.run(
+            ["xkbcli", "compile-keymap", "--rules", "evdev", "--layout", sid],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PublicationError(f"Cannot validate published XKB: {exc}") from exc
+    if result.returncode:
+        raise PublicationError("Published XKB compilation failed: " + result.stderr.strip()[:2000])
 
 
 def _check_owned(entries, sid, target):
@@ -177,15 +190,36 @@ def publish(profile):
         entries[sid] = (label, digest(data))
         new_xml = registry_bytes(entries)
         if previous == data and previous_xml == new_xml:
+            validate_live(sid)
             return sid
-        # Both files are individually atomic. On ordinary failure restore symbols;
-        # after a process crash any mismatch is refused instead of guessed.
+        # Both files are individually atomic. On ordinary failure restore the pair.
+        # After a process crash any mismatch is refused instead of guessed.
         atomic_write(target, data)
+        xml_written = False
         try:
             atomic_write(registry, new_xml)
+            xml_written = True
+            validate_live(sid)
         except Exception:
-            _restore(target, previous)
+            try:
+                if xml_written:
+                    _restore(registry, previous_xml)
+            finally:
+                _restore(target, previous)
             raise
+    return sid
+
+
+def published_source_id(profile):
+    """Report only an owned, intact publication; never infer identity by prefix."""
+    root = user_root()
+    if (root / "rules").is_symlink() or (root / "symbols").is_symlink():
+        raise PublicationError("Refusing redirected user XKB paths")
+    sid = source_id(profile)
+    entries, _ = read_registry(root / "rules/evdev.xml")
+    if sid not in entries:
+        return None
+    _check_owned(entries, sid, root / "symbols" / sid)
     return sid
 
 
