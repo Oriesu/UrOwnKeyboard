@@ -13,14 +13,14 @@ La matriz describe **rutas implementadas en el código**, no una batería de pru
 | --- | --- | --- |
 | GNOME X11 | `gsettings`, XKB, indicador, extensión local | El indicador depende del entorno de panel/extensiones; comprobar cada versión de GNOME |
 | GNOME Wayland | Fuente `gsettings` + registro XKB de sistema + extensión GNOME Shell | **En transición**; nuevos registros globales bloqueados |
-| KDE Plasma X11 | Fuentes de `kxkbrc` y XKB; adaptación de preferencias y bandeja | El panel y el soporte de indicador varían; puede modificar archivos del usuario |
-| XFCE X11 | `xfconf`, XKB y ajustes de teclado | Puede intentar retirar componentes nativos del panel |
-| MATE X11 | Fuentes XKB/GNOME/IBus y ajustes de teclado | Ocultación de indicadores según configuración |
+| KDE Plasma X11 | Fuentes de `kxkbrc` y XKB; apertura de ajustes | No modifica las preferencias del panel |
+| XFCE X11 | `xfconf`, XKB y ajustes de teclado | No retira componentes del panel |
+| MATE X11 | Fuentes XKB/GNOME/IBus y ajustes de teclado | Conserva indicadores nativos |
 | Cinnamon X11 | Ajustes Cinnamon y fuentes XKB/GNOME | Integración del panel dependiente del entorno |
-| LXQt X11 | Configuración LXQt, XKB e integración de panel | Puede reescribir `panel.conf` y crear copias de seguridad |
+| LXQt X11 | Configuración LXQt y XKB | No reescribe `panel.conf` ni retira bandejas |
 | Otros Wayland | Ninguna ruta nativa equivalente a GNOME garantizada | No asumas compatibilidad porque exista `DISPLAY`/Xwayland |
 
-La extensión local declara compatibilidad con GNOME Shell **42–49**, pero esa declaración no sustituye pruebas funcionales en cada versión.
+El puente GNOME opcional declara versiones candidatas **45–49** (formato de módulos ES de GNOME 45+); la declaración no certifica compatibilidad. GNOME 50 y posteriores requieren validación separada.
 
 ## Por qué GNOME Wayland necesita tratamiento especial
 
@@ -46,7 +46,7 @@ Las antiguas operaciones privilegiadas de registro están bloqueadas. Aún falta
 
 ## Indicadores nativos
 
-Los módulos de integración intentan ocultar componentes nativos (GNOME, IBus, Plasma, XFCE o LXQt) para evitar indicadores duplicados. Pueden alterar configuraciones del panel del usuario y el resultado depende de versiones y extensiones instaladas. Consulta [operaciones y copias de seguridad](OPERATIONS.md) antes de instalar o actualizar.
+UOK no oculta indicadores nativos de GNOME, IBus, Plasma, XFCE, MATE, Cinnamon ni LXQt. Su indicador puede coexistir con ellos. Las preferencias alteradas por instalaciones antiguas no se restauran automáticamente; consulta [operaciones](OPERATIONS.md). La deduplicación dentro de la propia interfaz UOK sigue siendo independiente de los menús nativos.
 
 ## Límites conocidos
 

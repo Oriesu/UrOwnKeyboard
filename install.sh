@@ -126,11 +126,17 @@ echo "Checking GNOME integration..."
 if command -v gnome-shell >/dev/null 2>&1; then
     echo "Installing local GNOME extension..."
     EXT_DIR="$HOME/.local/share/gnome-shell/extensions/$EXT_UUID"
+    # Replace the legacy extension in place, but never enable it automatically.
+    # An already loaded legacy version must be stopped before copying new code.
+    if [ -d "$EXT_DIR" ]; then
+        if ! gnome-extensions disable "$EXT_UUID" 2>/dev/null; then
+            echo "WARNING: could not disable the legacy UOK extension; log out and back in before using UOK." >&2
+        fi
+    fi
     mkdir -p "$EXT_DIR"
     cp gnome-extension/metadata.json "$EXT_DIR/metadata.json"
     cp gnome-extension/extension.js "$EXT_DIR/extension.js"
-    gsettings set org.gnome.shell disable-user-extensions false 2>/dev/null || true
-    gnome-extensions enable "$EXT_UUID" 2>/dev/null || true
+    echo "Optional GNOME input source bridge installed; not enabled by UOK."
 else
     echo "GNOME Shell not detected. Skipping the GNOME-specific extension."
 fi
@@ -150,6 +156,5 @@ else
     echo "  cat $HOME/.cache/urownkeyboard/indicator.log"
 fi
 echo "Installation complete."
-echo "Log out and log back in so GNOME can detect the extension."
-echo "Then run:"
-echo "  gnome-extensions enable $EXT_UUID"
+echo "If upgrading the old GNOME extension, log out and back in before using it."
+echo "Native keyboard indicators are left untouched. The GNOME source bridge is optional."

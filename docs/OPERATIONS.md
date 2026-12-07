@@ -10,8 +10,8 @@
 - Instala dependencias GTK, Ayatana/AppIndicator, XKB y herramientas de escritorio mediante `apt`.
 - Instala `keyd` si no existe (intenta `apt` y, como alternativa, compilarlo desde GitHub), e inicia/habilita el servicio.
 - Copia el helper privilegiado a `/usr/local/sbin/keyd-aplicar-conf` y crea `/etc/sudoers.d/teclado-indicador-keyd`, que permite a tu usuario ejecutar **ese helper concreto sin contraseña**.
-- Copia ejecutables Python a `~/.local/bin/`, crea autoinicio y, si detecta GNOME Shell, instala una extensión del usuario.
-- Puede ocultar indicadores nativos o modificar preferencias de panel al iniciar el indicador.
+- Copia ejecutables Python a `~/.local/bin/`, crea autoinicio y, si detecta GNOME Shell, instala un puente opcional que no habilita automáticamente.
+- No oculta indicadores nativos ni cambia las preferencias de visibilidad de los paneles o IBus.
 
 **Revisa el código del instalador y haz una copia de seguridad de la configuración de teclado**. No uses el proyecto en una sesión crítica sin tener otro método para recuperar la entrada.
 
@@ -33,14 +33,17 @@ sudo visudo -cf /etc/sudoers.d/teclado-indicador-keyd
 systemctl is-active keyd
 ```
 
-En GNOME puedes comprobar el estado de la extensión con:
+En GNOME, el puente de activación conserva su UUID histórico para permitir reemplazar instalaciones antiguas. No es necesario habilitarlo para usar los menús nativos. Si quieres probar la activación desde UOK en una versión candidata, cierra sesión y vuelve a entrar tras actualizar y habilítalo explícitamente desde el gestor de extensiones. UOK no fuerza la habilitación global de extensiones.
 
 ```bash
 gnome-extensions list --enabled
-gnome-extensions enable hide-input-source@urownkeyboard
+# Solo si deseas probar el puente opcional:
+# gnome-extensions enable hide-input-source@urownkeyboard
 ```
 
-Si la extensión acaba de instalarse, cierra sesión y entra de nuevo.
+### Preferencias heredadas de indicadores
+
+La versión anterior podía cambiar los valores de visibilidad de IBus y los archivos de Plasma, XFCE y LXQt. Esta versión no los modifica ni restaura automáticamente: no puede distinguir de forma fiable una preferencia anterior del usuario de una modificación de UOK. Revisa las preferencias del escritorio y compara las copias `.before-uok-hide-native`, `.before-uok-hide-kde-systemtray` y `.conf.uok-backup` cuando existan. No sustituyas archivos completos sin revisar cambios posteriores. El instalador intenta deshabilitar la antigua extensión GNOME antes de reemplazarla; si no puede hacerlo, advierte que hay que cerrar sesión.
 
 ## Dónde se guardan los datos
 

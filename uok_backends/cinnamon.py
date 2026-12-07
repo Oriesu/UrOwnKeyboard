@@ -1,5 +1,3 @@
-import subprocess
-
 from uok_backends.session import desktop_text
 from uok_backends._x11_common import install_x11_source_wrappers, popen_first
 
@@ -39,24 +37,10 @@ def _hide_cinnamon_ibus_indicator(app):
 
 def install(app):
     base_open_keyboard_settings = getattr(app, "abrir_ajustes_teclado", None)
-    base_hide_xfce_menu = getattr(app, "ocultar_menu_xfce", None)
 
     def abrir_ajustes_teclado(_item=None):
         return _open_cinnamon_keyboard_settings(app, base_open_keyboard_settings, _item)
 
-    def ocultar_menu_xfce():
-        if _is_cinnamon():
-            return
-        if base_hide_xfce_menu is not None:
-            return base_hide_xfce_menu()
-
-    def uok_cinnamon_append_sources(_menu):
-        _hide_cinnamon_ibus_indicator(app)
-        return None
-
     app.uok_cinnamon_active = _is_cinnamon
-    app.uok_cinnamon_append_sources = uok_cinnamon_append_sources
     app.abrir_ajustes_teclado = abrir_ajustes_teclado
-    app.ocultar_menu_xfce = ocultar_menu_xfce
     install_x11_source_wrappers(app, _is_cinnamon, "Cinnamon")
-    _hide_cinnamon_ibus_indicator(app)

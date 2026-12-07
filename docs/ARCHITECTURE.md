@@ -15,10 +15,9 @@
 | `uok_backends/system_sources.py` | Fuentes de escritorio GNOME, KDE, XFCE, LXQt e IBus |
 | `uok_backends/system_xkb_install.py` | Verificación de registros XKB existentes y fuentes GNOME Wayland |
 | `uok_backends/gnome_wayland.py`, `overrides.py` | Selección GNOME Wayland e integración con el indicador |
-| `uok_backends/{kde,xfce,mate,cinnamon,lxqt}.py` | Adaptadores de escritorio X11 y panel |
-| `uok_backends/native_indicators.py` | Ocultación de indicadores de teclado nativos |
+| `uok_backends/{kde,xfce,mate,cinnamon,lxqt}.py` | Adaptadores X11 y apertura de ajustes nativos |
 | `uok_backends/keyd.py`, `helpers/keyd-aplicar-conf` | Aplicación y neutralización de keyd |
-| `gnome-extension/` | Ocultar el indicador GNOME y procesar solicitudes de fuente |
+| `gnome-extension/` | Puente opcional para procesar solicitudes de fuente, sin modificar indicadores |
 | `install.sh`, `uninstall.sh`, `make-release.sh` | Instalación, desinstalación y empaquetado |
 
 ## Flujo de datos
@@ -35,7 +34,7 @@ La extensión GNOME Shell observa `~/.config/teclado-indicador/gnome-wayland-sou
 
 El helper `/usr/local/sbin/keyd-aplicar-conf` se ejecuta como administrador mediante una regla sudoers específica. Modifica `/etc/keyd/default.conf` y recarga/reinicia keyd. El backend de registro XKB global para GNOME Wayland está bloqueado en esta rama.
 
-Algunas integraciones también cambian archivos de configuración del panel o preferencias de IBus. Son efectos de sistema/usuario, no solo cambios de interfaz.
+Los adaptadores ya no modifican archivos del panel ni preferencias de visibilidad de IBus. La restauración de cambios heredados requiere una migración selectiva.
 
 ## Comprobaciones de desarrollo
 
@@ -70,5 +69,5 @@ Genera un archivo `release/UrOwnKeyboard-dev.tar.gz` con los scripts, los backen
 
 - Añadir pruebas automatizadas y una matriz de escritorios/servidores gráficos en CI.
 - Verificar las versiones declaradas de GNOME Shell y documentar resultados reales por distribución.
-- Comprobar que la desinstalación y la ocultación de indicadores respetan las preferencias previas del usuario.
+- Validar la convivencia con indicadores nativos y diseñar una migración selectiva de preferencias heredadas.
 - Validar en distintas sesiones GNOME Wayland la activación inmediatamente después de registrar una fuente.

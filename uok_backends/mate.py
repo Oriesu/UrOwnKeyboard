@@ -1,5 +1,3 @@
-import subprocess
-
 from uok_backends.session import desktop_text
 from uok_backends._x11_common import install_x11_source_wrappers, popen_first
 
@@ -45,13 +43,6 @@ def install(app):
     def abrir_ajustes_teclado(_item=None):
         return _open_mate_keyboard_settings(app, base_open_keyboard_settings, _item)
 
-    def uok_mate_append_system_sources_to_menu(_menu):
-        _hide_mate_native_input_indicators(app)
-        return None
-
     app.uok_is_mate = _is_mate
-    app.uok_mate_append_system_sources_to_menu = uok_mate_append_system_sources_to_menu
-    app.uok_hide_mate_native_input_indicators = lambda: _hide_mate_native_input_indicators(app)
     app.abrir_ajustes_teclado = abrir_ajustes_teclado
     install_x11_source_wrappers(app, _is_mate, "MATE")
-    _hide_mate_native_input_indicators(app)
