@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 APP_NAME="teclado-indicador"
-EXT_UUID="hide-input-source@urownkeyboard"
+EXT_UUID="input-source-bridge@urownkeyboard"
 echo "Installing dependencias..."
 sudo apt update
 sudo apt install -y python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 zenity gkbd-capplet gnome-shell-extension-appindicator x11-xkb-utils xkb-data libxml2-utils libxkbcommon-tools fonts-noto-core fonts-noto-extra xfconf
@@ -129,8 +129,7 @@ if command -v gnome-shell >/dev/null 2>&1; then
     mkdir -p "$EXT_DIR"
     cp gnome-extension/metadata.json "$EXT_DIR/metadata.json"
     cp gnome-extension/extension.js "$EXT_DIR/extension.js"
-    gsettings set org.gnome.shell disable-user-extensions false 2>/dev/null || true
-    gnome-extensions enable "$EXT_UUID" 2>/dev/null || true
+    echo "Optional GNOME input source bridge installed; not enabled by UOK."
 else
     echo "GNOME Shell not detected. Skipping the GNOME-specific extension."
 fi
@@ -150,6 +149,4 @@ else
     echo "  cat $HOME/.cache/urownkeyboard/indicator.log"
 fi
 echo "Installation complete."
-echo "Log out and log back in so GNOME can detect the extension."
-echo "Then run:"
-echo "  gnome-extensions enable $EXT_UUID"
+echo "Native keyboard indicators are left untouched. The GNOME source bridge is optional."

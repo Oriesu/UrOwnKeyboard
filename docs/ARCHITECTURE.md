@@ -1,5 +1,8 @@
 # Arquitectura y mantenimiento
 
+> **Rama de desarrollo no invasiva:** UOK no escribe en el árbol XKB de sistema. En GNOME Wayland, los perfiles nuevos se guardan localmente; su activación personalizada está pendiente del backend XKB de usuario. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado. Esta rama no certifica compatibilidad Wayland.
+
+
 ## Componentes principales
 
 | Ruta | Responsabilidad |
@@ -10,29 +13,28 @@
 | `uok_xkb_symbols.py`, `uok_xkb_sources.py` | Utilidades XKB y lectura de fuentes |
 | `uok_backends/profile_store.py` | Identificadores, persistencia y duplicados de perfiles |
 | `uok_backends/system_sources.py` | Fuentes de escritorio GNOME, KDE, XFCE, LXQt e IBus |
-| `uok_backends/system_xkb_install.py` | Registro XKB privilegiado y fuentes GNOME Wayland |
+| `uok_backends/system_xkb_install.py` | Verificación de registros XKB existentes y fuentes GNOME Wayland |
 | `uok_backends/gnome_wayland.py`, `overrides.py` | Selección GNOME Wayland e integración con el indicador |
-| `uok_backends/{kde,xfce,mate,cinnamon,lxqt}.py` | Adaptadores de escritorio X11 y panel |
-| `uok_backends/native_indicators.py` | Ocultación de indicadores de teclado nativos |
+| `uok_backends/{kde,xfce,mate,cinnamon,lxqt}.py` | Adaptadores X11 y apertura de ajustes nativos |
 | `uok_backends/keyd.py`, `helpers/keyd-aplicar-conf` | Aplicación y neutralización de keyd |
-| `gnome-extension/` | Ocultar el indicador GNOME y procesar solicitudes de fuente |
+| `gnome-extension/` | Puente opcional para procesar solicitudes de fuente, sin modificar indicadores |
 | `install.sh`, `uninstall.sh`, `make-release.sh` | Instalación, desinstalación y empaquetado |
 
 ## Flujo de datos
 
 1. **Importar:** `uok import` copia símbolos XKB a `~/.xkb/symbols`, valida la compilación y guarda el JSON en `~/.config/teclado-indicador/profiles`.
 2. **Activar en X11:** si procede, se aplica un archivo keyd; luego se ejecuta XKB. Los fallos keyd no impiden necesariamente aplicar XKB.
-3. **Activar en GNOME Wayland:** UOK asegura la instalación privilegiada de una fuente XKB reconocible por GNOME; solicita la activación al compositor, intenta sincronizar Xwayland y aplica keyd.
+3. **Activar en GNOME Wayland:** La activación de perfiles personalizados queda bloqueada hasta implementar un backend XKB de usuario.
 4. **Estado visible:** `current-profile.json` almacena la selección registrada y el indicador filtra fuentes técnicas duplicadas de UOK.
-5. **Eliminar:** UOK borra los archivos propios y trata de retirar los símbolos y las entradas de registro asociadas en GNOME Wayland.
+5. **Eliminar:** UOK conserva el perfil cuando detecta recursos globales o referencias GNOME que impedirían un borrado seguro.
 
 La extensión GNOME Shell observa `~/.config/teclado-indicador/gnome-wayland-source-request` y gestiona solicitudes de cambio de fuente. Esto no equivale a compatibilidad universal con otros compositores Wayland.
 
 ## Privilegios y alcance
 
-El helper `/usr/local/sbin/keyd-aplicar-conf` se ejecuta como administrador mediante una regla sudoers específica. Modifica `/etc/keyd/default.conf` y recarga/reinicia keyd. El registro XKB para GNOME Wayland usa `pkexec`/`sudo` y escribe bajo `/usr/share/X11/xkb/`.
+El helper `/usr/local/sbin/keyd-aplicar-conf` se ejecuta como administrador mediante una regla sudoers específica. Modifica `/etc/keyd/default.conf` y recarga/reinicia keyd. El backend de registro XKB global para GNOME Wayland está bloqueado en esta rama.
 
-Algunas integraciones también cambian archivos de configuración del panel o preferencias de IBus. Son efectos de sistema/usuario, no solo cambios de interfaz.
+Los adaptadores ya no modifican archivos del panel ni preferencias de visibilidad de IBus.
 
 ## Comprobaciones de desarrollo
 
@@ -67,5 +69,5 @@ Genera un archivo `release/UrOwnKeyboard-dev.tar.gz` con los scripts, los backen
 
 - Añadir pruebas automatizadas y una matriz de escritorios/servidores gráficos en CI.
 - Verificar las versiones declaradas de GNOME Shell y documentar resultados reales por distribución.
-- Comprobar que la desinstalación y la ocultación de indicadores respetan las preferencias previas del usuario.
+- Validar la convivencia con indicadores nativos.
 - Validar en distintas sesiones GNOME Wayland la activación inmediatamente después de registrar una fuente.

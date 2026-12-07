@@ -34,9 +34,6 @@ copy_dir helpers
 copy_dir uok_backends
 copy_dir gnome-extension
 copy_dir docs
-if [ -f aplicar-editor-visual-uok.sh ]; then
-    cp aplicar-editor-visual-uok.sh "$PKG_DIR/"
-fi
 find "$PKG_DIR" -type f -name "*.py" -exec python3 -m py_compile {} \;
 bash -n "$PKG_DIR/install.sh"
 bash -n "$PKG_DIR/uninstall.sh"

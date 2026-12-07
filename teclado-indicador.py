@@ -27,7 +27,6 @@ CURRENT_PROFILE = CONFIG / "current-profile.json"
 SCRIPT_DIR = Path(__file__).resolve().parent
 LOCAL_UOK_BIN = SCRIPT_DIR / "uok"
 UOK_BIN = LOCAL_UOK_BIN if LOCAL_UOK_BIN.exists() else HOME / ".local" / "bin" / "uok"
-GNOME_HIDE_EXTENSION_UUID = "hide-input-source@urownkeyboard"
 
 for d in [PROFILES, XKB_DIR, KEYD_DIR, USER_XKB]:
     d.mkdir(parents=True, exist_ok=True)
@@ -40,37 +39,6 @@ def run(cmd):
 
 def notify(title, msg):
     run(f'notify-send {shlex.quote(title)} {shlex.quote(msg)}')
-
-def ensure_gnome_hide_extension_enabled():
-    text = " ".join([
-        os.environ.get("XDG_CURRENT_DESKTOP", ""),
-        os.environ.get("DESKTOP_SESSION", ""),
-        os.environ.get("XDG_SESSION_DESKTOP", ""),
-    ]).lower()
-    if "gnome" not in text:
-        return
-    ext_dir = HOME / ".local" / "share" / "gnome-shell" / "extensions" / GNOME_HIDE_EXTENSION_UUID
-    if not ext_dir.exists():
-        return
-    try:
-        subprocess.run(
-            ["gsettings", "set", "org.gnome.shell", "disable-user-extensions", "false"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-    except Exception:
-        pass
-    try:
-        subprocess.run(
-            ["gnome-extensions", "enable", GNOME_HIDE_EXTENSION_UUID],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-    except Exception:
-        pass
-
 
 def source_label(source_type, source_id):
     names = {"es":"Spanish","us":"US English","de":"German","fr":"French","it":"Italiano","pt":"Portuguese",}
@@ -189,15 +157,6 @@ def activar_gnome_source(index, source_type, source_id):
     CURRENT_PROFILE.write_text(json.dumps(current, indent=2, ensure_ascii=False))
     notify("Keyboard", label + " activated")
 
-def call_optional_hook(name, *args):
-    func = globals().get(name)
-    if callable(func):
-        try:
-            return func(*args)
-        except Exception:
-            return None
-    return None
-
 def menu_env():
     env = dict(os.environ)
     env["PATH"] = (str(HOME / ".local" / "bin") + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
@@ -278,69 +237,20 @@ except Exception as exc:
     print(f'UOK LXQt backend disabled: {exc}')
 
 
-def _uok_norm_source_id(value):
-    return re.sub(r"_+", "_", str(value or "").strip()).lower()
-
 def _uok_profile_system_ids(profiles):
-    ids = set()
-    for p in profiles or []:
-        for key in ("system_xkb_id", "id"):
-            value = p.get(key) if isinstance(p, dict) else None
-            if value:
-                ids.add(str(value))
-                ids.add(_uok_norm_source_id(value))
-    return ids
+    return {str(p["system_xkb_id"]) for p in profiles if p.get("system_xkb_id")}
 
-def _uok_source_candidates_for_profile(profile):
-    raw = []
-    for key in ("system_xkb_id", "source_id", "id"):
-        value = profile.get(key) if isinstance(profile, dict) else None
-        if value:
-            raw.append(str(value))
-    profile_id = str((profile or {}).get("id") or "")
-    if profile_id:
-        raw.append(profile_id)
-        raw.append(profile_id.replace("__", "_"))
-        if not profile_id.startswith("uok_"):
-            raw.append("uok_" + profile_id)
-        raw.append("uok_" + profile_id.replace("__", "_"))
-    out = []
-    seen = set()
-    for value in raw:
-        for candidate in (value, value.replace("__", "_")):
-            norm = _uok_norm_source_id(candidate)
-            if candidate and norm not in seen:
-                seen.add(norm)
-                out.append(candidate)
-    return out
-
-def _uok_find_source_index_by_id(source_id):
-    wanted = _uok_norm_source_id(source_id)
-    for i, src in enumerate(get_sources()):
-        if len(src) >= 2 and src[0] == "xkb" and _uok_norm_source_id(src[1]) == wanted:
-            return i, src[0], src[1]
-    return None
-
-def _uok_find_profile_system_source(profile):
-    for candidate in _uok_source_candidates_for_profile(profile):
-        found = _uok_find_source_index_by_id(candidate)
-        if found is not None:
-            return found
-    return None
 
 def crear_menu():
-    call_optional_hook("uok_lxqt_cleanup_tray")
     menu = Gtk.Menu()
     sources = get_sources()
-    for hook in ("uok_mate_append_system_sources_to_menu","uok_cinnamon_append_sources","uok_lxqt_append_sources"):
-        call_optional_hook(hook, menu)
     profiles = load_profiles()
     uok_system_ids = _uok_profile_system_ids(profiles)
     for index, source in enumerate(sources):
         if len(source) != 2:
             continue
         source_type, source_id = source
-        if source_type == "xkb" and (str(source_id) in uok_system_ids or _uok_norm_source_id(source_id) in uok_system_ids):
+        if source_type == "xkb" and str(source_id) in uok_system_ids:
             continue
         label = source_label(source_type, source_id)
         item = Gtk.MenuItem(label=label)
@@ -478,32 +388,7 @@ def activar_profile(profile):
         show_error("UrOwnKeyboard", "Invalid imported configuration.")
         return
 
-    # GNOME Wayland: a custom UOK profile is implemented as a hidden GNOME
-    # system input source. When the hidden source exists, activate it through
-    # the exact same path as the working system-source menu item, then record
-    # the visible state as the UOK profile. This avoids the duplicate visible
-    # item while preserving the behaviour that GNOME accepts.
-    if os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" and "gnome" in os.environ.get("XDG_CURRENT_DESKTOP", "").lower():
-        found = _uok_find_profile_system_source(profile)
-        if found is not None:
-            index, source_type, source_id = found
-            activar_gnome_source(index, source_type, source_id)
-            current = dict(profile)
-            current["type"] = "imported-profile"
-            current["desktop"] = "gnome-wayland"
-            current["system_xkb_id"] = source_id
-            current["wayland_ready"] = True
-            try:
-                CURRENT_PROFILE.write_text(json.dumps(current, indent=2, ensure_ascii=False))
-            except Exception:
-                pass
-            try:
-                aplicar_keyd_de_profile_o_apagar(profile)
-            except Exception:
-                pass
-            notify("Keyboard", f"Active configuration: {profile.get('name', profile_id)}")
-            return
-
+    # Use the same activation path as the CLI; never guess a system source.
     diagnostic = uok_keyd_profile_diagnostic(profile)
     uok_bin = UOK_BIN if UOK_BIN.exists() else Path("uok")
     result = run_menu_cmd([str(uok_bin), "activate", profile_id])
@@ -570,25 +455,12 @@ try:
     uok_install_backend_overrides(__import__(__name__))
 except Exception as exc:
     print(f'UOK backend overrides disabled: {exc}')
-try:
-    from uok_backends.native_indicators import install as uok_install_native_indicator_backend
-    uok_install_native_indicator_backend(__import__(__name__))
-except Exception as exc:
-    print(f'UOK native indicator backend disabled: {exc}')
-ensure_gnome_hide_extension_enabled()
-call_optional_hook("uok_hide_all_native_indicators")
-call_optional_hook("uok_hide_kde_ibus_native_menu")
-call_optional_hook("ocultar_menu_xfce")
 sincronizar_estado_al_arrancar()
 uok_main_menu = crear_menu()
 indicator.set_menu(uok_main_menu)
 try:
     _uok_last_menu_signature = _uok_menu_state_signature()
     GLib.timeout_add_seconds(2, _uok_autorefresh_menu_tick)
-except Exception:
-    pass
-try:
-    GLib.timeout_add_seconds(10, lambda: call_optional_hook("uok_hide_all_native_indicators") or True)
 except Exception:
     pass
 

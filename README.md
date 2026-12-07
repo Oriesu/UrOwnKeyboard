@@ -1,5 +1,8 @@
 # UrOwnKeyboard (UOK)
 
+> **Rama de desarrollo no invasiva:** UOK no escribe en el árbol XKB de sistema. En GNOME Wayland, los perfiles nuevos se guardan localmente; su activación personalizada está pendiente del backend XKB de usuario. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado. Esta rama no certifica compatibilidad Wayland.
+
+
 **UrOwnKeyboard** es un gestor de distribuciones de teclado personalizadas para Linux. Combina configuraciones **XKB** con remapeos opcionales de **keyd** y ofrece una CLI, un indicador de escritorio y un editor visual GTK.
 
 El proyecto está en desarrollo. Implementa varias integraciones de escritorio, pero **la presencia de código para un entorno no equivale a compatibilidad verificada en todas sus versiones**.
@@ -11,15 +14,15 @@ El proyecto está en desarrollo. Implementa varias integraciones de escritorio, 
 - Asociar reglas específicas de `keyd` para remapeos físicos y atajos.
 - Mostrar tanto las fuentes de entrada detectadas del sistema como los perfiles propios, sin duplicar en el menú los perfiles registrados internamente para GNOME Wayland.
 - Gestionar perfiles desde el indicador o desde `uok`; ejecutar diagnósticos y buscar registros UOK obsoletos en GNOME Wayland.
-- Intentar ocultar indicadores nativos de teclado/IBus que interfieran con el propio.
+- Convivir con los indicadores nativos del escritorio, sin ocultarlos ni cambiar las preferencias del panel.
 
 ## Compatibilidad y limitaciones
 
 | Entorno | Implementación existente | Observaciones |
 | --- | --- | --- |
 | GNOME en X11 | Fuentes GNOME/XKB, CLI, editor e indicador | Requiere revisar la integración AppIndicator y la extensión en cada versión |
-| GNOME en Wayland | Integración **experimental** para perfiles XKB personalizados | Instala una fuente XKB de sistema, modifica el registro XKB; tras la primera instalación puede requerir cerrar sesión |
-| KDE Plasma, XFCE, MATE, Cinnamon y LXQt en X11 | Detección de fuentes y adaptadores de panel/ajustes | Compatibilidad práctica dependiente de versión, distribución y configuración del panel |
+| GNOME en Wayland | Integración **experimental** para perfiles XKB personalizados | Activación personalizada pendiente del backend de usuario |
+| KDE Plasma, XFCE, MATE, Cinnamon y LXQt en X11 | Detección de fuentes y adaptadores de ajustes | Compatibilidad práctica dependiente de versión, distribución y configuración del panel |
 | Otros escritorios Wayland | Sin soporte general garantizado | No se debe asumir que `setxkbmap` cambia el mapa nativo Wayland |
 
 `keyd` actúa sobre los eventos de entrada a nivel del sistema; su instalación y configuración afectan al teclado más allá de una aplicación concreta. En GNOME Wayland, la activación de fuentes IBus no XKB **no está cubierta** por la ruta especial del indicador.
@@ -28,7 +31,7 @@ Más información: [compatibilidad](docs/COMPATIBILITY.md).
 
 ## Instalación
 
-**Objetivo del instalador:** Ubuntu, Debian y derivadas con `apt`, sesión gráfica y `systemd`. Antes de ejecutarlo, [lee los cambios de sistema que realiza](docs/OPERATIONS.md): instala paquetes y posiblemente `keyd`, crea un helper y una regla de `sudoers`, habilita autoinicio, y puede modificar preferencias del panel. No es una instalación aislada dentro del directorio del repositorio.
+**Objetivo del instalador:** Ubuntu, Debian y derivadas con `apt`, sesión gráfica y `systemd`. Antes de ejecutarlo, [lee los cambios de sistema que realiza](docs/OPERATIONS.md): instala paquetes y posiblemente `keyd`, crea un helper y una regla de `sudoers`, habilita autoinicio e instala un puente GNOME opcional sin habilitarlo automáticamente. No modifica preferencias del panel para ocultar indicadores. No es una instalación aislada dentro del directorio del repositorio.
 
 ```bash
 git clone https://github.com/Oriesu/UrOwnKeyboard.git
@@ -36,7 +39,7 @@ cd UrOwnKeyboard
 ./install.sh
 ```
 
-El script comprueba sintaxis Python y el registro XKB antes de copiar los componentes. Puede solicitar privilegios administrativos. **Cierra sesión y vuelve a entrar** si utilizas GNOME para que la extensión y las fuentes nuevas se carguen correctamente.
+El script comprueba sintaxis Python y el registro XKB antes de copiar los componentes. Puede solicitar privilegios administrativos. El puente GNOME no se habilita automáticamente.
 
 No ejecutes el instalador ni importes disposiciones de terceros sin revisar primero los archivos XKB/`keyd.conf` que van a aplicarse.
 
@@ -71,7 +74,7 @@ El indicador muestra fuentes de sistema y perfiles UOK. Desde él puedes activar
 
 El editor se abre con `uok editor` o desde **New configuration → Open visual editor**. Permite partir de una fuente existente, modificar símbolos por tecla y niveles, capturar teclas adicionales, añadir reglas de `keyd`, exportar XKB/`keyd.conf` y guardar el resultado como perfil UOK.
 
-En **GNOME Wayland** se necesita registrar las distribuciones personalizadas como fuentes GNOME/XKB del sistema. Si acabas de importar una por primera vez, **cierra sesión y vuelve a entrar antes de comprobarla**; una activación solicitada no implica que GNOME Shell ya haya recargado el registro.
+En **GNOME Wayland**, los perfiles nuevos se guardan localmente, pero su registro global está bloqueado. Cerrar sesión no habilita esta funcionalidad; falta validar un backend externo compatible con el compositor.
 
 ## Documentación
 
@@ -82,6 +85,6 @@ En **GNOME Wayland** se necesita registrar las distribuciones personalizadas com
 
 ## Estado del proyecto
 
-Se trata de una herramienta en evolución, no de un producto validado de forma exhaustiva en todas las combinaciones de sesión y escritorio. La ruta GNOME Wayland, la detección de perfiles del sistema, la gestión de indicadores nativos y la limpieza de fuentes requieren pruebas en entornos reales.
+Se trata de una herramienta en evolución, no de un producto validado de forma exhaustiva en todas las combinaciones de sesión y escritorio. La ruta GNOME Wayland, la detección de perfiles del sistema, la convivencia con indicadores nativos y la limpieza de fuentes requieren pruebas en entornos reales.
 
 El repositorio no incluye actualmente un archivo `LICENSE`; su disponibilidad pública en GitHub **no establece por sí misma una licencia de reutilización**.

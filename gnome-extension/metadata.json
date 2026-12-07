@@ -1,7 +1,13 @@
 {
-  "uuid": "hide-input-source@urownkeyboard",
-  "name": "UrOwnKeyboard Hide Input Source Indicator",
-  "description": "Hide GNOME Shell native input source indicator and bridge GNOME Wayland input source switching for UrOwnKeyboard.",
-  "shell-version": ["42", "43", "44", "45", "46", "47", "48", "49"],
-  "version": 2
+  "uuid": "input-source-bridge@urownkeyboard",
+  "name": "UrOwnKeyboard Input Source Bridge",
+  "description": "Optional bridge for GNOME Wayland input source switching. Does not modify native indicators.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49"
+  ],
+  "version": 3
 }
