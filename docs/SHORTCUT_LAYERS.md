@@ -27,3 +27,17 @@ python3 -m unittest discover -s tests -p test_shortcut_layers.py -v
 ```
 
 No publicar manualmente estos archivos ni reemplazar el evdev.post del primer prototipo. El siguiente paso es integrar la configuración general con la publicación segura y, después, probar atajos reales de GNOME, GTK, Qt, Chromium y XWayland. Las capas representan símbolos con modificadores conservados, no macros ni acciones arbitrarias del escritorio. El selector/editor gráfico todavía no está integrado.
+
+## Publicar una variante configurable
+
+```bash
+python3 uok create-layer-probe dvorak_esprog --reference qwerty
+python3 uok publish layers_probe
+python3 uok list
+```
+
+El nuevo perfil se denomina **Dvorak esprog (Shortcut layers)** y la fuente es `uok_layers_probe`. Se pueden utilizar `--layers ctrl alt super ctrl_alt` y `--overrides /ruta/atajos.json` al crear el perfil. La configuración se guarda en el perfil y la publicación vuelve a generar y validar las tablas. El original y el prototipo Control no se modifican. Ambos prototipos pueden estar publicados; el archivo evdev.post compartido se reconstruye únicamente a partir de entradas verificadas. Si se detectan reglas de terceros o cambios en los tipos, se rechaza la operación.
+
+Añade la fuente desde Otros en los ajustes de GNOME. Para la prueba inicial conserva hasta cuatro fuentes configuradas a la vez (puedes retirar Ctrl probe del selector sin despublicarlo). Cierra sesión y entra de nuevo. Prueba los atajos y las distribuciones nativas. La compilación no garantiza la interpretación de todos los atajos por GNOME o las aplicaciones.
+
+Para retirar el perfil, quita primero la fuente de GNOME y ejecuta `python3 uok unpublish layers_probe` y `python3 uok delete layers_probe`. Las reglas del prototipo Control se conservan si sigue publicado.

@@ -265,10 +265,8 @@ def verify(keymap, tables, group=0):
                 raise ValueError(f"{key}/{mask}: expected {expected}, got {actual}")
 
 
-def create_probe(original, output, reference="qwerty", layers=LAYERS, overrides=None):
-    output = Path(output)
-    if output.exists() or output.is_symlink():
-        raise FileExistsError(f"Choose a new directory: {output}")
+def prepare_probe(original, reference="qwerty", layers=LAYERS, overrides=None):
+    """Return generated files and verified state tables without publishing."""
     overrides = {} if overrides is None else overrides
     validate_options(reference, layers, overrides)
     with tempfile.TemporaryDirectory(prefix="uok-layers-") as directory:
@@ -286,6 +284,14 @@ def create_probe(original, output, reference="qwerty", layers=LAYERS, overrides=
             verify(generated, tables)
         with Keymap(compile_map("es," + PROBE_ID + ",de", root)) as generated:
             verify(generated, tables, group=1)
+    return files, tables
+
+
+def create_probe(original, output, reference="qwerty", layers=LAYERS, overrides=None):
+    output = Path(output)
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(f"Choose a new directory: {output}")
+    files, tables = prepare_probe(original, reference, layers, overrides)
     output.mkdir(parents=True, exist_ok=False)
     for name, content in files.items():
         path = output / name

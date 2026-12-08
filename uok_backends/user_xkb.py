@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import ctrl_shortcuts
+from . import ctrl_shortcuts, shortcut_layers
 
 
 class PublicationError(RuntimeError):
@@ -27,12 +27,19 @@ PROBE_PROFILE_ID = "ctrl_probe"
 PROBE_MARKER = "ctrl-v1"
 
 
+LAYER_PROFILE_ID = "layers_probe"
+LAYER_MARKER = "layers-v1"
+PROBE_MARKERS = {PROBE_PROFILE_ID: PROBE_MARKER, LAYER_PROFILE_ID: LAYER_MARKER}
+CTRL_SID = ctrl_shortcuts.PROBE_ID
+LAYER_SID = shortcut_layers.PROBE_ID
+
+
 def is_shortcut_probe(profile):
-    marked = profile.get("shortcut_probe") == PROBE_MARKER
-    reserved = profile.get("id") == PROBE_PROFILE_ID
-    if marked != reserved:
-        raise PublicationError("Reserved Ctrl probe ID or invalid probe metadata")
-    return marked
+    marker = profile.get("shortcut_probe")
+    expected = PROBE_MARKERS.get(profile.get("id"))
+    if marker != expected:
+        raise PublicationError("Reserved shortcut probe ID or invalid probe metadata")
+    return expected is not None
 
 
 def user_root():
@@ -221,6 +228,82 @@ def _compile_probe(stage=None):
             raise PublicationError("Compiled map did not apply the Ctrl probe key type")
 
 
+def _shared_rules(entries):
+    """Exact canonical rules; preserve the existing one-probe representation."""
+    ctrl = CTRL_SID in entries
+    layers = LAYER_SID in entries
+    if ctrl and layers:
+        pairs = f"{CTRL_SID} = +{CTRL_SID}(basic)\n{LAYER_SID} = +{LAYER_SID}(basic)\n"
+        return ("// UOK experimental shared shortcut rules\n! layout = types\n" + pairs +
+                "".join(f"! layout[{i}] = types\n" + pairs for i in range(1, 5))).encode()
+    if ctrl:
+        return ctrl_shortcuts.rules_text().encode()
+    if layers:
+        return shortcut_layers.rules_text().encode()
+    return None
+
+
+def _type_path(root, sid, create=False):
+    # Reuse directory ownership and symlink checks without changing existing files.
+    _probe_aux(root, create=create)
+    return root / "types" / sid
+
+
+def _verify_shared(root, entries):
+    rules = root / "rules/evdev.post"
+    if read_file(rules) != _shared_rules(entries):
+        raise PublicationError("User evdev.post differs from the exact UOK rules; no changes made")
+    for sid in (CTRL_SID, LAYER_SID):
+        if sid not in entries:
+            continue
+        data = _check_owned(entries, sid, root / "symbols" / sid)
+        actual = read_file(_type_path(root, sid))
+        if sid == CTRL_SID:
+            valid = actual == ctrl_shortcuts.types_text().encode()
+        else:
+            marker = re.match(rb"// UOK types sha256:([a-f0-9]{64})\n", data)
+            valid = bool(marker and actual is not None and digest(actual).encode() == marker.group(1))
+        if not valid:
+            raise PublicationError(f"Published shortcut types changed or missing: {sid}")
+
+
+def _prepare_layers(profile):
+    try:
+        options = profile["shortcut_options"]
+        if not isinstance(options, dict) or set(options) != {"reference", "layers", "overrides"}:
+            raise ValueError("Invalid shortcut options")
+        files, tables = shortcut_layers.prepare_probe(
+            Path(profile["xkb_file"]).read_text(encoding="utf-8"),
+            options["reference"], options["layers"], options["overrides"])
+        types = files["types/" + LAYER_SID].encode()
+        symbols = ("// UOK types sha256:" + digest(types) + "\n" +
+                   files["symbols/" + LAYER_SID]).encode()
+        return symbols, types, tables
+    except (ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+        raise PublicationError(f"Invalid layer probe: {exc}") from exc
+
+
+def _verify_live_probes(entries, tables=None):
+    if CTRL_SID in entries:
+        _compile_probe()
+    if LAYER_SID in entries:
+        layouts = [LAYER_SID, "es," + LAYER_SID + ",de"]
+        if CTRL_SID in entries:
+            layouts.append("es," + CTRL_SID + "," + LAYER_SID + ",de")
+        try:
+            for layout in layouts:
+                data = shortcut_layers.compile_map(layout)
+                if not re.search(rb'type(?:\[[^\]]+\])?\s*=\s*"UOK_LAYERS_', data):
+                    raise PublicationError("Layer types not loaded in compiled map")
+                if CTRL_SID in layout and b'UOK_PROBE_CTRL_ALPHA' not in data:
+                    raise PublicationError("Ctrl probe types missing from combined map")
+                if tables is not None:
+                    with shortcut_layers.Keymap(data) as km:
+                        shortcut_layers.verify(km, tables, group=layout.split(",").index(LAYER_SID))
+        except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+            raise PublicationError(f"Live shortcut compilation failed: {exc}") from exc
+
+
 def _probe_data(profile):
     try:
         return ctrl_shortcuts.symbols_text(Path(profile["xkb_file"]).read_text(encoding="utf-8")).encode("utf-8")
@@ -250,39 +333,51 @@ def _check_collisions(sid):
 def _publish_probe(profile):
     sid = source_id(profile)
     root = user_root()
-    data = _probe_data(profile)
+    if sid == LAYER_SID:
+        data, types_data, tables = _prepare_layers(profile)
+    else:
+        data = _probe_data(profile)
+        types_data = ctrl_shortcuts.types_text().encode()
+        tables = None
+        _validate_probe_stage(data)
     label = str(profile.get("name") or profile["id"])
     if any(ord(ch) < 32 for ch in label):
         raise PublicationError("Invalid profile name for XML")
     _check_collisions(sid)
-    _validate_probe_stage(data)
     with locked_root(root):
         registry = root / "rules/evdev.xml"
         target = root / "symbols" / sid
+        rules = root / "rules/evdev.post"
         entries, previous_xml = read_registry(registry)
         previous = _check_owned(entries, sid, target)
-        aux = _probe_aux(root)
+        _verify_shared(root, entries)
+        type_path = _type_path(root, sid)
+        old_type = read_file(type_path)
         registered = sid in entries
-        _verify_probe_aux(aux, registered)
         if registered:
-            if previous != data or entries[sid][0] != label:
+            if previous != data or entries[sid][0] != label or old_type != types_data:
                 raise PublicationError("Probe already published; unpublish before changing it")
-            _compile_probe()
+            _verify_live_probes(entries, tables)
             return sid
-        _probe_aux(root, create=True)
+        if old_type is not None:
+            raise PublicationError(f"Existing types file is not owned by this probe: {type_path}")
+        _type_path(root, sid, create=True)
+        old_rules = _shared_rules(entries)
         entries[sid] = (label, digest(data))
         written = []
         try:
-            for path, content in [*aux.items(), (target, data), (registry, registry_bytes(entries))]:
+            for path, content, old in [(type_path, types_data, None),
+                                       (rules, _shared_rules(entries), old_rules),
+                                       (target, data, None),
+                                       (registry, registry_bytes(entries), previous_xml)]:
                 atomic_write(path, content)
-                written.append((path, previous_xml if path == registry else None))
-            _compile_probe()
+                written.append((path, old))
+            _verify_live_probes(entries, tables)
         except Exception:
             for path, old in reversed(written):
                 _restore(path, old)
             raise
     return sid
-
 
 def publish(profile):
     if is_shortcut_probe(profile):
@@ -341,7 +436,7 @@ def published_source_id(profile):
         return None
     _check_owned(entries, sid, root / "symbols" / sid)
     if is_shortcut_probe(profile):
-        _verify_probe_aux(_probe_aux(root), True)
+        _verify_shared(root, entries)
     return sid
 
 
@@ -354,10 +449,18 @@ def publication_exists(profile):
     if target.exists() or target.is_symlink():
         return True
     if is_shortcut_probe(profile):
-        # Only exact generated auxiliary contents are evidence of a partial
-        # publication. A foreign evdev.post must not trap an unpublished profile.
-        for path, expected in _probe_aux(root).items():
-            if path.is_file() and not path.is_symlink() and read_file(path) == expected:
+        # A foreign shared rules file must not trap an unpublished profile.
+        type_path = _type_path(root, sid)
+        if sid == LAYER_SID:
+            if type_path.exists() or type_path.is_symlink():
+                return True
+        else:
+            if read_file(type_path) == ctrl_shortcuts.types_text().encode():
+                return True
+        rule_path = root / "rules/evdev.post"
+        if rule_path.is_file() and not rule_path.is_symlink():
+            raw_rules = read_file(rule_path)
+            if raw_rules == _shared_rules({sid: None}):
                 return True
     # A missing symbols file must not allow deletion of a referenced profile.
     registry = root / "rules/evdev.xml"
@@ -384,15 +487,16 @@ def unpublish(profile, configured_sources):
         target = root / "symbols" / sid
         entries, previous_xml = read_registry(registry)
         previous = _check_owned(entries, sid, target)
-        aux = _probe_aux(root) if probe else {}
         if probe:
-            _verify_probe_aux(aux, sid in entries)
+            _verify_shared(root, entries)
         if sid not in entries:
             return sid
+        old_rules = _shared_rules(entries) if probe else None
         del entries[sid]
         if probe:
-            # Remove the owned registry entry and all auxiliary files together.
-            # Ordinary failures restore all files already changed.
+            type_path = _type_path(root, sid)
+            rules = root / "rules/evdev.post"
+            old_type = read_file(type_path)
             changed = []
             try:
                 if entries:
@@ -400,9 +504,17 @@ def unpublish(profile, configured_sources):
                 else:
                     registry.unlink()
                 changed.append((registry, previous_xml))
-                for path, old in [(target, previous), *aux.items()]:
+                for path, old in [(target, previous), (type_path, old_type)]:
                     path.unlink()
                     changed.append((path, old))
+                new_rules = _shared_rules(entries)
+                if new_rules is None:
+                    rules.unlink()
+                else:
+                    atomic_write(rules, new_rules)
+                changed.append((rules, old_rules))
+                if CTRL_SID in entries or LAYER_SID in entries:
+                    _verify_live_probes(entries)
             except Exception:
                 for path, old in reversed(changed):
                     _restore(path, old)

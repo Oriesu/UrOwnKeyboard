@@ -283,7 +283,7 @@ def cmd_activate(args):
         raise SystemExit(f"Configuration or system source does not exist: {args.profile}")
     layout_id = profile["id"]
     if profile.get("shortcut_probe"):
-        raise SystemExit("Select the published Ctrl probe from native GNOME Settings; CLI activation is not validated.")
+        raise SystemExit("Select the published shortcut probe from native GNOME Settings; CLI activation is not validated.")
     keyd_conf = profile.get("keyd_conf")
     keyd_warning = ""
 
@@ -334,18 +334,28 @@ def cmd_create_shortcut_probe(args):
     original = find_profile(args.profile)
     if not original:
         raise SystemExit("Configuration does not exist: " + args.profile)
-    probe_id = user_xkb.PROBE_PROFILE_ID
-    name = str(original.get("name") or original["id"]) + " (Ctrl probe)"
+    reference = getattr(args, "layer_reference", None)
+    probe_id = user_xkb.LAYER_PROFILE_ID if reference else user_xkb.PROBE_PROFILE_ID
+    suffix = " (Shortcut layers)" if reference else " (Ctrl probe)"
+    name = str(original.get("name") or original["id"]) + suffix
     profile_path = PROFILES / (probe_id + ".json")
     symbols_path = XKB_DIR / probe_id
     if find_profile(probe_id) or any(p.exists() or p.is_symlink() for p in (profile_path, symbols_path, USER_XKB / probe_id)):
-        raise SystemExit("Ctrl probe profile already exists; choose it or remove it first")
+        raise SystemExit("Shortcut probe profile already exists; choose it or remove it first")
     try:
         original_bytes = Path(original["xkb_file"]).read_bytes()
         profile = {"type": "imported-profile", "id": probe_id, "name": name,
-                   "xkb_file": str(symbols_path), "shortcut_probe": user_xkb.PROBE_MARKER}
-        generated = user_xkb.ctrl_shortcuts.symbols_text(original_bytes.decode("utf-8")).encode("utf-8")
-        user_xkb._validate_probe_stage(generated)
+                   "xkb_file": str(symbols_path),
+                   "shortcut_probe": user_xkb.LAYER_MARKER if reference else user_xkb.PROBE_MARKER}
+        if reference:
+            engine = user_xkb.shortcut_layers
+            options = {"reference": reference, "layers": args.layers,
+                       "overrides": json.loads(Path(args.overrides).read_text(encoding="utf-8")) if args.overrides else {}}
+            engine.prepare_probe(original_bytes.decode("utf-8"), **options)
+            profile["shortcut_options"] = options
+        else:
+            generated = user_xkb.ctrl_shortcuts.symbols_text(original_bytes.decode("utf-8")).encode("utf-8")
+            user_xkb._validate_probe_stage(generated)
         with symbols_path.open("xb") as handle:
             try:
                 handle.write(original_bytes)
@@ -364,8 +374,8 @@ def cmd_create_shortcut_probe(args):
             raise
     except (user_xkb.PublicationError, OSError, ValueError, KeyError) as exc:
         raise SystemExit(str(exc))
-    print("Created local Ctrl probe: " + probe_id)
-    print("Use uok publish ctrl_probe, then select in GNOME Settings.")
+    print("Created local shortcut probe: " + probe_id)
+    print("Use uok publish " + probe_id + ", then select in GNOME Settings.")
 
 
 def cmd_publish(args):
@@ -732,6 +742,12 @@ Command-specific help:
     p.set_defaults(func=cmd_activate)
     p = sub.add_parser("create-shortcut-probe", help="Create a separate experimental Ctrl shortcut profile")
     p.add_argument("profile", help="Original UOK configuration ID or name")
+    p.set_defaults(func=cmd_create_shortcut_probe)
+    p = sub.add_parser("create-layer-probe", help="Create a separate configurable shortcut layer profile")
+    p.add_argument("profile", help="Original UOK configuration ID or name")
+    p.add_argument("--reference", dest="layer_reference", choices=user_xkb.shortcut_layers.REFERENCES, default="qwerty")
+    p.add_argument("--layers", nargs="+", choices=user_xkb.shortcut_layers.LAYERS, default=list(user_xkb.shortcut_layers.LAYERS))
+    p.add_argument("--overrides", help="JSON file of per-key exceptions")
     p.set_defaults(func=cmd_create_shortcut_probe)
     p = sub.add_parser("publish", help="Publish a profile into user XKB (experimental)")
     p.add_argument("profile", help="Configuration ID or name")
