@@ -52,9 +52,13 @@ class CliSafetyTests(unittest.TestCase):
                     self.cli["main"]()
                 self.assertEqual(exc.exception.code, 2)
 
-    def test_deduplication_uses_explicit_registration_only(self):
+    def test_deduplication_uses_verified_publication_only(self):
         profiles = [{"id": "es"}, {"id": "custom", "system_xkb_id": "uok_custom"}]
-        self.assertEqual(self.cli["_uok_profile_system_ids"](profiles), {"uok_custom"})
+        sources = [("xkb", "es"), ("xkb", "uok_custom")]
+        with patch("uok_backends.user_xkb.published_source_id", return_value=None):
+            rows, local = self.cli["profile_inventory"].split_sources(sources, profiles)
+        self.assertEqual([row[2] for row in rows], ["es", "uok_custom"])
+        self.assertEqual(local, profiles)
 
     def test_orphan_diagnostic_ignores_prefixes_and_plain_rules(self):
         registry = self.home / "evdev.xml"

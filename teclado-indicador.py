@@ -12,7 +12,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("AyatanaAppIndicator3", "0.1")
 from gi.repository import Gtk, GLib
 from gi.repository import AyatanaAppIndicator3 as AppIndicator3
-from uok_backends import system_sources
+from uok_backends import system_sources, profile_inventory
 from uok_backends import x11 as uok_x11_backend
 from uok_backends import keyd as uok_keyd_backend
 from uok_backends.profile_store import safe_id, unique_layout_id
@@ -237,28 +237,19 @@ except Exception as exc:
     print(f'UOK LXQt backend disabled: {exc}')
 
 
-def _uok_profile_system_ids(profiles):
-    return {str(p["system_xkb_id"]) for p in profiles if p.get("system_xkb_id")}
-
-
 def crear_menu():
     menu = Gtk.Menu()
     sources = get_sources()
     profiles = load_profiles()
-    uok_system_ids = _uok_profile_system_ids(profiles)
-    for index, source in enumerate(sources):
-        if len(source) != 2:
-            continue
-        source_type, source_id = source
-        if source_type == "xkb" and str(source_id) in uok_system_ids:
-            continue
-        label = source_label(source_type, source_id)
+    source_rows, local_profiles = profile_inventory.split_sources(sources, profiles)
+    for index, source_type, source_id, profile in source_rows:
+        label = (profile.get("name") or profile["id"]) if profile else source_label(source_type, source_id)
         item = Gtk.MenuItem(label=label)
         item.connect("activate",lambda _,i=index,t=source_type,s=source_id:activar_gnome_source(i,t,s))
         menu.append(item)
-    if sources and profiles:
+    if source_rows and local_profiles:
         menu.append(Gtk.SeparatorMenuItem())
-    for profile in profiles:
+    for profile in local_profiles:
         item = Gtk.MenuItem(label=profile["name"])
         item.connect("activate", lambda _, p=profile: activar_profile(p))
         menu.append(item)
@@ -300,10 +291,12 @@ def _uok_menu_state_signature():
     except Exception:
         src_sig = ()
     try:
-        prof_sig = tuple(sorted(
-            (str(p.get("id", "")), str(p.get("name", "")), str(p.get("system_xkb_id", "")), str(p.get("wayland_ready", "")))
-            for p in load_profiles()
-        ))
+        profiles = load_profiles()
+        rows, local = profile_inventory.split_sources(src_sig, profiles)
+        prof_sig = (
+            tuple((i, kind, sid, p.get("id"), p.get("name")) for i, kind, sid, p in rows if p),
+            tuple((p.get("id"), p.get("name")) for p in local),
+        )
     except Exception:
         prof_sig = ()
     return (src_sig, prof_sig)

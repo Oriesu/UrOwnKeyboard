@@ -24,7 +24,7 @@ from uok_backends.system_xkb_install import (
     system_xkb_root,
     SYSTEM_XKB_WRITE_BLOCKED,
 )
-from uok_backends import system_sources, user_xkb
+from uok_backends import system_sources, user_xkb, profile_inventory
 from uok_backends.system_xkb_install import strict_gnome_sources
 from uok_backends.source_utils import source_id_to_include
 
@@ -191,14 +191,9 @@ def delete_file_if_safe(path_str):
     if allowed and path.exists() and path.is_file():
         path.unlink()
 
-def _uok_profile_system_ids(profiles):
-    return {str(p["system_xkb_id"]) for p in profiles if p.get("system_xkb_id")}
-
-
 def cmd_list(_args):
     profiles = load_profiles()
-    uok_system_ids = _uok_profile_system_ids(profiles)
-    sources = [s for s in current_system_sources() if len(s) >= 2 and not (s[0] == "xkb" and str(s[1]) in uok_system_ids)]
+    sources, profiles = profile_inventory.split_sources(current_system_sources(), profiles)
     current = {}
     if CURRENT_PROFILE.exists():
         try:
@@ -209,12 +204,13 @@ def cmd_list(_args):
     current_source = (current.get("source_type"), current.get("source_id")) if current.get("type") == "gnome-source" else None
     if sources:
         print("System sources:")
-        for index, source in enumerate(sources):
-            if len(source) < 2:
-                continue
-            source_type, source_id = source[0], source[1]
-            label = system_source_label(source_type, source_id)
+        for index, source_type, source_id, profile in sources:
+            label = (profile.get("name") or profile["id"]) if profile else system_source_label(source_type, source_id)
             marker = "* " if current_source == (source_type, source_id) else "  "
+            if profile:
+                label += f" [UOK profile: {profile['id']}; user-xkb]"
+                if profile.get("keyd_conf"):
+                    label += " [keyd configured; not applied by native selection]"
             print(f"{marker}{index}: {source_id} — {label}")
     else:
         print("System sources: none detected.")
