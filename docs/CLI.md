@@ -14,6 +14,7 @@ La utilidad instalada es `uok` (también puedes ejecutar `python3 ./uok` desde e
 | `uok list` | Lista las fuentes de sistema detectadas y los perfiles propios; marca el perfil registrado como actual. |
 | `uok import --name N --xkb R [--keyd K]` | Copia un archivo XKB a `~/.xkb/symbols/`, valida su compilación, guarda el perfil y opcionalmente copia una configuración keyd. |
 | `uok activate ID` | Activa el perfil indicado o una fuente de sistema XKB detectada. Admite ID/nombre; para fuentes del sistema también puede admitir índice o etiqueta. |
+| `uok create-shortcut-probe ID` | Crea una copia experimental con cuatro atajos Control; no activa ni publica. |
 | `uok publish ID` | Valida y publica el perfil en el catálogo XKB de usuario. Experimental. |
 | `uok unpublish ID` | Retira una publicación propia tras quitar la fuente de GNOME. |
 | `uok delete ID` | Elimina un perfil local cuando no requiere limpiar recursos globales ni referencias GNOME. Si existen, bloquea el borrado y conserva el perfil. |

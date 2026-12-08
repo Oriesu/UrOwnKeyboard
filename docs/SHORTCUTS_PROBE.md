@@ -22,3 +22,28 @@ Los tests reales compilan el mapa e inspeccionan los keysyms y modificadores con
 Referencias:
 - https://xkbcommon.org/doc/current/rule-file-format.html
 - https://xkbcommon.org/doc/current/keymap-text-format-v1-v2.html
+
+## Publicación explícita de la variante en GNOME
+
+Después de superar las pruebas aisladas (libxkbcommon 1.13+):
+
+```bash
+python3 uok create-shortcut-probe dvorak_esprog
+python3 uok publish ctrl_probe
+python3 uok list
+xkbcli compile-keymap --layout uok_ctrl_probe >/dev/null
+xkbcli list | grep -A 8 -B 3 uok_ctrl_probe
+```
+
+La variante se llama **Dvorak esprog (Ctrl probe)**. Añádela desde Otros en los ajustes nativos, cierra sesión y vuelve a entrar si GNOME Shell no la muestra. Conserva las fuentes normales y comprueba Ctrl+Z/X/C/V en posiciones físicas QWERTY, Shift, AltGr y el cambio a las fuentes originales. No se aplica keyd ni se escribe GSettings durante creación y publicación.
+
+Se publican símbolos, tipos, reglas auxiliares y el registro XML de UOK. Si ya existe un archivo evdev.post de usuario o un tipo con el nombre del prototipo y no corresponde a una publicación intacta del prototipo, UOK rechaza la operación. No modifica archivos ajenos ni usa sudo. Comprueba la compilación simple y en un mapa es,probe,de; no certifica el comportamiento de las aplicaciones. Solo se permite una variante experimental a la vez. La activación desde CLI sigue bloqueada para el prototipo.
+
+Para retirarla, cambia a una fuente nativa y elimina la variante desde los ajustes de GNOME. Después:
+
+```bash
+python3 uok unpublish ctrl_probe
+python3 uok delete ctrl_probe
+```
+
+No borres manualmente los tipos o reglas auxiliares; se verifican antes de retirar. Un fallo ordinario intenta revertir las escrituras; una interrupción abrupta puede dejar residuos y requiere diagnóstico. El perfil original no cambia.

@@ -9,6 +9,8 @@ import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import ctrl_shortcuts
+
 
 class PublicationError(RuntimeError):
     pass
@@ -19,6 +21,18 @@ def source_id(profile):
     if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9_]{1,100}", value):
         raise PublicationError("Invalid profile ID")
     return "uok_" + value
+
+
+PROBE_PROFILE_ID = "ctrl_probe"
+PROBE_MARKER = "ctrl-v1"
+
+
+def is_shortcut_probe(profile):
+    marked = profile.get("shortcut_probe") == PROBE_MARKER
+    reserved = profile.get("id") == PROBE_PROFILE_ID
+    if marked != reserved:
+        raise PublicationError("Reserved Ctrl probe ID or invalid probe metadata")
+    return marked
 
 
 def user_root():
@@ -166,7 +180,113 @@ def _restore(path, previous):
         atomic_write(path, previous)
 
 
+def _probe_aux(root, create=False):
+    types = root / "types"
+    if types.is_symlink() or types.resolve() != types:
+        raise PublicationError("Refusing redirected types directory")
+    if create:
+        types.mkdir(exist_ok=True)
+    if types.exists() and (not types.is_dir() or types.stat().st_uid != os.getuid()):
+        raise PublicationError("Invalid user XKB types directory")
+    return {
+        types / ctrl_shortcuts.TYPE_FILE: ctrl_shortcuts.types_text().encode("utf-8"),
+        root / "rules/evdev.post": ctrl_shortcuts.rules_text().encode("utf-8"),
+    }
+
+
+def _verify_probe_aux(aux, registered):
+    for path, expected in aux.items():
+        current = read_file(path)
+        if registered:
+            if current != expected:
+                raise PublicationError(f"Probe auxiliary file changed or missing: {path}")
+        elif current is not None:
+            raise PublicationError(f"Existing auxiliary file is not owned by this probe: {path}")
+
+
+def _compile_probe(stage=None):
+    """Check that the types actually load, both alone and in a mixed map."""
+    for layout in (ctrl_shortcuts.PROBE_ID, "es," + ctrl_shortcuts.PROBE_ID + ",de"):
+        cmd = ["xkbcli", "compile-keymap"]
+        if stage is not None:
+            cmd.extend(["--include", str(stage), "--include-defaults"])
+        cmd.extend(["--rules", "evdev", "--layout", layout])
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise PublicationError(f"Cannot compile Ctrl probe: {exc}") from exc
+        if result.returncode:
+            raise PublicationError("Ctrl probe compilation failed: " + result.stderr.strip()[:2000])
+        if not re.search(r'type(?:\[[^\]]+\])?\s*=\s*"UOK_PROBE_CTRL_ALPHA"', result.stdout):
+            raise PublicationError("Compiled map did not apply the Ctrl probe key type")
+
+
+def _probe_data(profile):
+    try:
+        return ctrl_shortcuts.symbols_text(Path(profile["xkb_file"]).read_text(encoding="utf-8")).encode("utf-8")
+    except (ValueError, KeyError) as exc:
+        raise PublicationError(f"Invalid Ctrl probe source: {exc}") from exc
+
+
+def _validate_probe_stage(data):
+    with tempfile.TemporaryDirectory(prefix="uok-ctrl-") as directory:
+        stage = Path(directory)
+        for folder in ("symbols", "types", "rules"):
+            (stage / folder).mkdir()
+        (stage / "symbols" / ctrl_shortcuts.PROBE_ID).write_bytes(data)
+        for path, content in _probe_aux(stage).items():
+            path.write_bytes(content)
+        _compile_probe(stage)
+
+
+def _check_collisions(sid):
+    for directory in (Path("/usr/share/X11/xkb/symbols"), Path("/etc/xkb/symbols"),
+                      Path.home() / ".xkb/symbols"):
+        path = directory / sid
+        if path.exists() or path.is_symlink():
+            raise PublicationError(f"Layout ID already exists outside the user registry: {path}")
+
+
+def _publish_probe(profile):
+    sid = source_id(profile)
+    root = user_root()
+    data = _probe_data(profile)
+    label = str(profile.get("name") or profile["id"])
+    if any(ord(ch) < 32 for ch in label):
+        raise PublicationError("Invalid profile name for XML")
+    _check_collisions(sid)
+    _validate_probe_stage(data)
+    with locked_root(root):
+        registry = root / "rules/evdev.xml"
+        target = root / "symbols" / sid
+        entries, previous_xml = read_registry(registry)
+        previous = _check_owned(entries, sid, target)
+        aux = _probe_aux(root)
+        registered = sid in entries
+        _verify_probe_aux(aux, registered)
+        if registered:
+            if previous != data or entries[sid][0] != label:
+                raise PublicationError("Probe already published; unpublish before changing it")
+            _compile_probe()
+            return sid
+        _probe_aux(root, create=True)
+        entries[sid] = (label, digest(data))
+        written = []
+        try:
+            for path, content in [*aux.items(), (target, data), (registry, registry_bytes(entries))]:
+                atomic_write(path, content)
+                written.append((path, previous_xml if path == registry else None))
+            _compile_probe()
+        except Exception:
+            for path, old in reversed(written):
+                _restore(path, old)
+            raise
+    return sid
+
+
 def publish(profile):
+    if is_shortcut_probe(profile):
+        return _publish_probe(profile)
     sid = source_id(profile)
     root = user_root()
     data = Path(profile["xkb_file"]).read_bytes()
@@ -220,6 +340,8 @@ def published_source_id(profile):
     if sid not in entries:
         return None
     _check_owned(entries, sid, root / "symbols" / sid)
+    if is_shortcut_probe(profile):
+        _verify_probe_aux(_probe_aux(root), True)
     return sid
 
 
@@ -231,6 +353,10 @@ def publication_exists(profile):
         raise PublicationError("Refusing redirected user XKB paths")
     if target.exists() or target.is_symlink():
         return True
+    if is_shortcut_probe(profile):
+        # A partial auxiliary publication requires inspection, not deletion.
+        if any(path.exists() or path.is_symlink() for path in _probe_aux(root)):
+            return True
     # A missing symbols file must not allow deletion of a referenced profile.
     registry = root / "rules/evdev.xml"
     raw = read_file(registry)
@@ -244,6 +370,7 @@ def publication_exists(profile):
 
 
 def unpublish(profile, configured_sources):
+    probe = is_shortcut_probe(profile)
     sid = source_id(profile)
     if configured_sources is None:
         raise PublicationError("GNOME sources unknown; cannot safely unpublish")
@@ -255,9 +382,30 @@ def unpublish(profile, configured_sources):
         target = root / "symbols" / sid
         entries, previous_xml = read_registry(registry)
         previous = _check_owned(entries, sid, target)
+        aux = _probe_aux(root) if probe else {}
+        if probe:
+            _verify_probe_aux(aux, sid in entries)
         if sid not in entries:
             return sid
         del entries[sid]
+        if probe:
+            # Remove the owned registry entry and all auxiliary files together.
+            # Ordinary failures restore all files already changed.
+            changed = []
+            try:
+                if entries:
+                    atomic_write(registry, registry_bytes(entries))
+                else:
+                    registry.unlink()
+                changed.append((registry, previous_xml))
+                for path, old in [(target, previous), *aux.items()]:
+                    path.unlink()
+                    changed.append((path, old))
+            except Exception:
+                for path, old in reversed(changed):
+                    _restore(path, old)
+                raise
+            return sid
         if entries:
             atomic_write(registry, registry_bytes(entries))
         else:

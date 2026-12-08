@@ -282,6 +282,8 @@ def cmd_activate(args):
             return activate_system_source(source)
         raise SystemExit(f"Configuration or system source does not exist: {args.profile}")
     layout_id = profile["id"]
+    if profile.get("shortcut_probe"):
+        raise SystemExit("Select the published Ctrl probe from native GNOME Settings; CLI activation is not validated.")
     keyd_conf = profile.get("keyd_conf")
     keyd_warning = ""
 
@@ -326,6 +328,45 @@ def cmd_activate(args):
     print(f"Active configuration: {profile['name']}")
     if keyd_warning:
         print(keyd_warning, file=sys.stderr)
+
+def cmd_create_shortcut_probe(args):
+    """Create a separate local profile, without copying keyd or activating it."""
+    original = find_profile(args.profile)
+    if not original:
+        raise SystemExit("Configuration does not exist: " + args.profile)
+    probe_id = user_xkb.PROBE_PROFILE_ID
+    name = str(original.get("name") or original["id"]) + " (Ctrl probe)"
+    profile_path = PROFILES / (probe_id + ".json")
+    symbols_path = XKB_DIR / probe_id
+    if find_profile(probe_id) or any(p.exists() or p.is_symlink() for p in (profile_path, symbols_path, USER_XKB / probe_id)):
+        raise SystemExit("Ctrl probe profile already exists; choose it or remove it first")
+    try:
+        original_bytes = Path(original["xkb_file"]).read_bytes()
+        profile = {"type": "imported-profile", "id": probe_id, "name": name,
+                   "xkb_file": str(symbols_path), "shortcut_probe": user_xkb.PROBE_MARKER}
+        generated = user_xkb.ctrl_shortcuts.symbols_text(original_bytes.decode("utf-8")).encode("utf-8")
+        user_xkb._validate_probe_stage(generated)
+        with symbols_path.open("xb") as handle:
+            try:
+                handle.write(original_bytes)
+            except Exception:
+                symbols_path.unlink(missing_ok=True)
+                raise
+        try:
+            with profile_path.open("x", encoding="utf-8") as handle:
+                try:
+                    json.dump(profile, handle, indent=2, ensure_ascii=False)
+                except Exception:
+                    profile_path.unlink(missing_ok=True)
+                    raise
+        except Exception:
+            symbols_path.unlink(missing_ok=True)
+            raise
+    except (user_xkb.PublicationError, OSError, ValueError, KeyError) as exc:
+        raise SystemExit(str(exc))
+    print("Created local Ctrl probe: " + probe_id)
+    print("Use uok publish ctrl_probe, then select in GNOME Settings.")
+
 
 def cmd_publish(args):
     profile = find_profile(args.profile)
@@ -689,6 +730,9 @@ Command-specific help:
     p = sub.add_parser("activate", help="Activate a UOK configuration or a detected system source")
     p.add_argument("profile", help="UOK configuration ID/name, system source id, label or index")
     p.set_defaults(func=cmd_activate)
+    p = sub.add_parser("create-shortcut-probe", help="Create a separate experimental Ctrl shortcut profile")
+    p.add_argument("profile", help="Original UOK configuration ID or name")
+    p.set_defaults(func=cmd_create_shortcut_probe)
     p = sub.add_parser("publish", help="Publish a profile into user XKB (experimental)")
     p.add_argument("profile", help="Configuration ID or name")
     p.set_defaults(func=cmd_publish)
