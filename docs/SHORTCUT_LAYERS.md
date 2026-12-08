@@ -26,7 +26,7 @@ Ejemplo de excepciones (archivo JSON):
 python3 -m unittest discover -s tests -p test_shortcut_layers.py -v
 ```
 
-No publicar manualmente estos archivos ni reemplazar el evdev.post del primer prototipo. El siguiente paso es integrar la configuración general con la publicación segura y, después, probar atajos reales de GNOME, GTK, Qt, Chromium y XWayland. Las capas representan símbolos con modificadores conservados, no macros ni acciones arbitrarias del escritorio. El selector/editor gráfico todavía no está integrado.
+No publicar manualmente estos archivos ni reemplazar el evdev.post del primer prototipo. Para publicar la variante usa la CLI indicada más abajo y después prueba los atajos reales de GNOME, GTK, Qt, Chromium y XWayland. Las capas representan símbolos con modificadores conservados, no macros ni acciones arbitrarias del escritorio. El selector/editor gráfico todavía no está integrado.
 
 ## Publicar una variante configurable
 

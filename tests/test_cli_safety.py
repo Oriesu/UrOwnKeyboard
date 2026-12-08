@@ -104,3 +104,20 @@ class CliSafetyTests(unittest.TestCase):
         self.assertEqual(Path(new["xkb_file"]).read_bytes(), before)
         self.assertEqual(original.read_bytes(), before)
         publish.assert_not_called()
+
+    def test_create_layer_probe_stores_options_without_keyd(self):
+        original = self.home / "original"
+        original.write_text("test symbols")
+        profile = {"id": "test", "name": "Test", "xkb_file": str(original), "keyd_conf": "original.conf"}
+        overrides = self.home / "overrides.json"
+        overrides.write_text('{"ctrl":{"AB03":["c","C"]}}')
+        with patch.dict(self.cli, {"find_profile": lambda value: profile if value == "test" else None}), patch("uok_backends.shortcut_layers.prepare_probe") as prepare, patch("uok_backends.user_xkb.publish") as publish:
+            self.cli["cmd_create_shortcut_probe"](SimpleNamespace(profile="test", layer_reference="qwertz", layers=["ctrl"], overrides=str(overrides)))
+        options = {"reference": "qwertz", "layers": ["ctrl"], "overrides": {"ctrl": {"AB03": ["c", "C"]}}}
+        prepare.assert_called_once_with("test symbols", **options)
+        new = json.loads((self.cli["PROFILES"] / "layers_probe.json").read_text())
+        self.assertEqual(new["shortcut_options"], options)
+        self.assertEqual(new["shortcut_probe"], "layers-v1")
+        self.assertNotIn("keyd_conf", new)
+        self.assertEqual(original.read_text(), "test symbols")
+        publish.assert_not_called()

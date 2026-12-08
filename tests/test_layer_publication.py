@@ -79,3 +79,19 @@ class LayerPublicationTests(unittest.TestCase):
         with self.assertRaises(xkb.PublicationError):
             xkb.unpublish(self.layers, [])
         self.assertEqual(target.read_text(), "external edit")
+
+    @unittest.skipUnless(has_modern_xkbcli(), "requires xkbcli >= 1.13")
+    def test_combined_map_preserves_native_and_ctrl_groups(self):
+        xkb.publish(self.ctrl)
+        xkb.publish(self.layers)
+        ctrl = (False, False, True, False, False, False)
+        with layers.Keymap(layers.compile_map("es," + xkb.CTRL_SID + "," + xkb.LAYER_SID + ",de")) as combined:
+            with layers.Keymap(layers.compile_map("es")) as spanish, layers.Keymap(layers.compile_map("de")) as german:
+                for key in ("AB01", "AB02", "AB03", "AB04", "AD06"):
+                    self.assertEqual(combined.sample(key, ctrl, 0), spanish.sample(key, ctrl))
+                    self.assertEqual(combined.sample(key, ctrl, 3), german.sample(key, ctrl))
+            for group in (1, 2):
+                for key, symbol in (("AB01", "z"), ("AB02", "x"), ("AB03", "c"), ("AB04", "v")):
+                    actual, preserved = combined.sample(key, ctrl, group)
+                    self.assertEqual(actual, symbol)
+                    self.assertIn("Control", preserved)
