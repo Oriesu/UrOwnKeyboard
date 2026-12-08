@@ -1,5 +1,6 @@
 import runpy
 import io
+import json
 from contextlib import redirect_stdout
 import tempfile
 import unittest
@@ -83,3 +84,23 @@ class CliSafetyTests(unittest.TestCase):
         self.assertNotIn("uok_dvorak_esprog", external)
         self.assertEqual(owned.count("Dvorak esprog"), 1)
         self.assertIn("uok_dvorak_esprog", owned)
+
+    def test_create_shortcut_probe_preserves_original_and_omits_keyd(self):
+        original = self.home / "original"
+        original.write_text('default partial alphanumeric_keys xkb_symbols "basic" {\n'
+                            'key <AB01> { [ quotedbl, apostrophe, grave, U201C ] };\n'
+                            'key <AB02> { [ q, Q, questiondown, U2200 ] };\n'
+                            'key <AB03> { [ j, J, exclamdown, U2203 ] };\n'
+                            'key <AB04> { [ k, K, U00B1, U03BA ] };\n};')
+        before = original.read_bytes()
+        profile = {"id": "test", "name": "Test", "xkb_file": str(original), "keyd_conf": "untouched.conf"}
+        with patch.dict(self.cli, {"find_profile": lambda value: profile if value == "test" else None}), patch("uok_backends.user_xkb._validate_probe_stage"), patch("uok_backends.user_xkb.publish") as publish:
+            self.cli["cmd_create_shortcut_probe"](SimpleNamespace(profile="test"))
+            with self.assertRaises(SystemExit):
+                self.cli["cmd_create_shortcut_probe"](SimpleNamespace(profile="test"))
+        new = json.loads((self.cli["PROFILES"] / "ctrl_probe.json").read_text())
+        self.assertEqual(new["shortcut_probe"], "ctrl-v1")
+        self.assertNotIn("keyd_conf", new)
+        self.assertEqual(Path(new["xkb_file"]).read_bytes(), before)
+        self.assertEqual(original.read_bytes(), before)
+        publish.assert_not_called()

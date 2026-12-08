@@ -1,3 +1,6 @@
+import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,6 +38,7 @@ class ShortcutPublicationTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch("pathlib.Path.home", return_value=home).start()
         patch.dict("os.environ", {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}).start()
+        self.real_compile = user_xkb._compile_probe
         self.compile = patch.object(user_xkb, "_compile_probe").start()
 
     def test_publish_unpublish_preserves_original_and_other_layout(self):
@@ -120,3 +124,16 @@ class ShortcutPublicationTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 user_xkb.unpublish(self.profile, [])
         self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    def test_real_compilation_of_published_probe(self):
+        if not shutil.which("xkbcli"):
+            self.skipTest("xkbcli unavailable")
+        result = subprocess.run(["xkbcli", "--version"], capture_output=True, text=True)
+        version = re.search(r"(\d+)\.(\d+)", result.stdout)
+        if not version or tuple(map(int, version.groups())) < (1, 13):
+            self.skipTest("requires xkbcli >= 1.13")
+        self.compile.side_effect = self.real_compile
+        self.assertEqual(user_xkb.publish(self.profile), self.sid)
+        self.assertEqual(user_xkb.published_source_id(self.profile), self.sid)
+        user_xkb.unpublish(self.profile, [])
+        self.assertFalse(self.target.exists())
