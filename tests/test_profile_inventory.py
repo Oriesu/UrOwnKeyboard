@@ -43,3 +43,15 @@ class ProfileInventoryTests(unittest.TestCase):
             rows, local = profile_inventory.split_sources(sources, [self.profile])
         self.assertEqual(len(rows), 2)
         self.assertEqual(local, [self.profile])
+
+    def test_grouped_sources_keep_owned_profiles_in_uok_section(self):
+        with patch.object(user_xkb, "published_source_id", side_effect=["uok_dvorak_esprog", None]):
+            sources, profiles = profile_inventory.grouped_sources(self.sources, [self.profile, self.other])
+        self.assertEqual(sources, [(0, "xkb", "es"), (2, "xkb", "de")])
+        self.assertEqual(profiles, [(self.profile, (1, "xkb", "uok_dvorak_esprog")), (self.other, None)])
+
+    def test_grouped_sources_do_not_hide_unverified_publications(self):
+        with patch.object(user_xkb, "published_source_id", side_effect=user_xkb.PublicationError("unknown")):
+            sources, profiles = profile_inventory.grouped_sources(self.sources, [self.profile])
+        self.assertEqual(sources, [(0, "xkb", "es"), (1, "xkb", "uok_dvorak_esprog"), (2, "xkb", "de")])
+        self.assertEqual(profiles, [(self.profile, None)])

@@ -241,17 +241,21 @@ def crear_menu():
     menu = Gtk.Menu()
     sources = get_sources()
     profiles = load_profiles()
-    source_rows, local_profiles = profile_inventory.split_sources(sources, profiles)
-    for index, source_type, source_id, profile in source_rows:
-        label = (profile.get("name") or profile["id"]) if profile else source_label(source_type, source_id)
+    source_rows, profile_rows = profile_inventory.grouped_sources(sources, profiles)
+    for index, source_type, source_id in source_rows:
+        label = source_label(source_type, source_id)
         item = Gtk.MenuItem(label=label)
         item.connect("activate",lambda _,i=index,t=source_type,s=source_id:activar_gnome_source(i,t,s))
         menu.append(item)
-    if source_rows and local_profiles:
+    if source_rows and profile_rows:
         menu.append(Gtk.SeparatorMenuItem())
-    for profile in local_profiles:
-        item = Gtk.MenuItem(label=profile["name"])
-        item.connect("activate", lambda _, p=profile: activar_profile(p))
+    for profile, source in profile_rows:
+        item = Gtk.MenuItem(label=profile.get("name") or profile["id"])
+        if source is not None:
+            index, source_type, source_id = source
+            item.connect("activate", lambda _, i=index, t=source_type, s=source_id: activar_gnome_source(i, t, s))
+        else:
+            item.connect("activate", lambda _, p=profile: activar_profile(p))
         menu.append(item)
     menu.append(Gtk.SeparatorMenuItem())
     item_complete = Gtk.MenuItem(label="Show full configuration")
@@ -292,10 +296,10 @@ def _uok_menu_state_signature():
         src_sig = ()
     try:
         profiles = load_profiles()
-        rows, local = profile_inventory.split_sources(src_sig, profiles)
+        rows, profile_rows = profile_inventory.grouped_sources(src_sig, profiles)
         prof_sig = (
-            tuple((i, kind, sid, p.get("id"), p.get("name")) for i, kind, sid, p in rows if p),
-            tuple((p.get("id"), p.get("name")) for p in local),
+            tuple(rows),
+            tuple((p.get("id"), p.get("name"), source) for p, source in profile_rows),
         )
     except Exception:
         prof_sig = ()

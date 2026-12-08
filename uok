@@ -193,7 +193,7 @@ def delete_file_if_safe(path_str):
 
 def cmd_list(_args):
     profiles = load_profiles()
-    sources, profiles = profile_inventory.split_sources(current_system_sources(), profiles)
+    sources, profile_rows = profile_inventory.grouped_sources(current_system_sources(), profiles)
     current = {}
     if CURRENT_PROFILE.exists():
         try:
@@ -204,26 +204,27 @@ def cmd_list(_args):
     current_source = (current.get("source_type"), current.get("source_id")) if current.get("type") == "gnome-source" else None
     if sources:
         print("System sources:")
-        for index, source_type, source_id, profile in sources:
-            label = (profile.get("name") or profile["id"]) if profile else system_source_label(source_type, source_id)
+        for index, source_type, source_id in sources:
+            label = system_source_label(source_type, source_id)
             marker = "* " if current_source == (source_type, source_id) else "  "
-            if profile:
-                label += f" [UOK profile: {profile['id']}; user-xkb]"
-                if profile.get("keyd_conf"):
-                    label += " [keyd configured; not applied by native selection]"
             print(f"{marker}{index}: {source_id} — {label}")
     else:
         print("System sources: none detected.")
     print()
-    if profiles:
+    if profile_rows:
         print("UOK profiles:")
-        for profile in profiles:
-            marker = "* " if profile.get("id") == current_id else "  "
+        for profile, source in profile_rows:
+            active = profile.get("id") == current_id or (source is not None and current_source == source[1:])
+            marker = "* " if active else "  "
             keyd_mark = " + keyd" if profile.get("keyd_conf") else ""
             wayland_mark = " + wayland" if profile.get("wayland_ready") or profile.get("system_xkb_id") else ""
             try:
                 published = user_xkb.published_source_id(profile)
                 publication_mark = f" + user-xkb ({published})" if published else ""
+                if source is not None:
+                    publication_mark += " [configured native source]"
+                    if profile.get("keyd_conf"):
+                        publication_mark += " [keyd not applied by native selection]"
             except (user_xkb.PublicationError, OSError):
                 publication_mark = " [user XKB state unknown]"
             print(f"{marker}{profile.get('id')} — {profile.get('name')}{keyd_mark}{wayland_mark}{publication_mark}")

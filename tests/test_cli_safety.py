@@ -1,4 +1,6 @@
 import runpy
+import io
+from contextlib import redirect_stdout
 import tempfile
 import unittest
 from pathlib import Path
@@ -66,3 +68,18 @@ class CliSafetyTests(unittest.TestCase):
         with patch.dict(self.cli, {"EVDEV_XML": registry, "load_profiles": lambda: []}):
             ids, _ = self.cli["_uok_cleanup_wayland_candidates"]()
         self.assertEqual(ids, ["marked"])
+
+    def test_list_keeps_published_profile_in_uok_section(self):
+        profile = {"id": "dvorak_esprog", "name": "Dvorak esprog"}
+        sources = [("xkb", "es"), ("xkb", "uok_dvorak_esprog"), ("xkb", "de")]
+        output = io.StringIO()
+        with patch.dict(self.cli, {"load_profiles": lambda: [profile],
+                                  "current_system_sources": lambda: sources,
+                                  "CURRENT_PROFILE": self.home / "missing.json"}), patch("uok_backends.user_xkb.published_source_id", return_value="uok_dvorak_esprog"), redirect_stdout(output):
+            self.cli["cmd_list"](None)
+        external, owned = output.getvalue().split("UOK profiles:")
+        self.assertIn("0: es", external)
+        self.assertIn("2: de", external)
+        self.assertNotIn("uok_dvorak_esprog", external)
+        self.assertEqual(owned.count("Dvorak esprog"), 1)
+        self.assertIn("uok_dvorak_esprog", owned)

@@ -34,3 +34,21 @@ def split_sources(sources, profiles):
         else:
             rows.append((index, kind, sid, None))
     return rows, [profile for i, profile in enumerate(profiles) if i not in merged]
+
+def grouped_sources(sources, profiles):
+    """Return external source rows and UOK profile rows in profile order.
+
+    Each UOK row is (profile, source), where source is the original
+    (index, kind, id) activation tuple or None if not configured.
+    Publication never changes ownership or the profile's section.
+    """
+    profiles = list(profiles)
+    rows, _ = split_sources(sources, profiles)
+    external = []
+    configured = {}
+    for index, kind, sid, profile in rows:
+        if profile is None:
+            external.append((index, kind, sid))
+        else:
+            configured[id(profile)] = (index, kind, sid)
+    return external, [(profile, configured.get(id(profile))) for profile in profiles]
