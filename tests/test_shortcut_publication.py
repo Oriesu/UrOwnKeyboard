@@ -102,3 +102,21 @@ class ShortcutPublicationTests(unittest.TestCase):
         with self.assertRaises(user_xkb.PublicationError):
             user_xkb.publish(self.profile)
         self.assertEqual(list(outside.iterdir()), [])
+
+    def test_foreign_rules_do_not_block_deleting_unpublished_profile(self):
+        self.rules.parent.mkdir(parents=True)
+        self.rules.write_text("foreign rules")
+        self.assertFalse(user_xkb.publication_exists(self.profile))
+
+    def test_unpublish_failure_restores_removed_files(self):
+        user_xkb.publish(self.profile)
+        before = {path: path.read_bytes() for path in (self.registry, self.target, self.types, self.rules)}
+        original_unlink = Path.unlink
+        def fail_rules(path, *args, **kwargs):
+            if path == self.rules:
+                raise OSError("permission denied")
+            return original_unlink(path, *args, **kwargs)
+        with patch.object(Path, "unlink", fail_rules):
+            with self.assertRaises(OSError):
+                user_xkb.unpublish(self.profile, [])
+        self.assertEqual({path: path.read_bytes() for path in before}, before)

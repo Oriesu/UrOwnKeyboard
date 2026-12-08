@@ -15,7 +15,7 @@ xkbcli compile-keymap --include "$PROBE" --include-defaults --layout uok_ctrl_pr
 grep -A 8 'key <AB03>' "$PROBE/keymap.xkb"
 ```
 
-El directorio temporal contiene exclusivamente los archivos del experimento. No se publica una fuente en GNOME, no se activa keyd, no se cambia GSettings y no se modifica el perfil original. No copiar estos archivos a las rutas de configuración activas todavía: falta integrar los tipos y reglas auxiliares en el backend de publicación, con control de propiedad y retirada segura.
+El directorio temporal contiene exclusivamente los archivos del experimento. No se publica una fuente en GNOME, no se activa keyd, no se cambia GSettings y no se modifica el perfil original. No copiar manualmente estos archivos a las rutas activas; utiliza la publicación explícita descrita más abajo.
 
 Los tests reales compilan el mapa e inspeccionan los keysyms y modificadores consumidos con libxkbcommon, incluyendo la combinación de varias distribuciones. La compilación no demuestra el funcionamiento de los atajos en aplicaciones GTK, Qt, Chromium o Mutter. También queda pendiente validar Caps Lock y las combinaciones con otros modificadores, que no forman parte del objetivo inicial.
 

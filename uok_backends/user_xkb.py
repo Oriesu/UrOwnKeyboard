@@ -354,9 +354,11 @@ def publication_exists(profile):
     if target.exists() or target.is_symlink():
         return True
     if is_shortcut_probe(profile):
-        # A partial auxiliary publication requires inspection, not deletion.
-        if any(path.exists() or path.is_symlink() for path in _probe_aux(root)):
-            return True
+        # Only exact generated auxiliary contents are evidence of a partial
+        # publication. A foreign evdev.post must not trap an unpublished profile.
+        for path, expected in _probe_aux(root).items():
+            if path.is_file() and not path.is_symlink() and read_file(path) == expected:
+                return True
     # A missing symbols file must not allow deletion of a referenced profile.
     registry = root / "rules/evdev.xml"
     raw = read_file(registry)
