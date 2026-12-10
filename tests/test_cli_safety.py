@@ -121,3 +121,30 @@ class CliSafetyTests(unittest.TestCase):
         self.assertNotIn("keyd_conf", new)
         self.assertEqual(original.read_text(), "test symbols")
         publish.assert_not_called()
+
+    def test_native_activation_does_not_apply_keyd_or_save_stale_state(self):
+        source = {"source_type": "xkb", "source_id": "de", "name": "German"}
+        with patch.dict(self.cli, {"is_gnome_wayland": lambda: True,
+                                   "activate_gnome_source_id": Mock(return_value=ActivationResult.ok_result()),
+                                   "apply_keyd": Mock(side_effect=AssertionError("keyd called")),
+                                   "setxkbmap_apply_source": Mock(side_effect=AssertionError("setxkbmap called"))}):
+            self.cli["activate_system_source"](source)
+            self.cli["activate_gnome_source_id"].assert_called_once_with("de")
+        self.assertFalse(self.cli["CURRENT_PROFILE"].exists())
+
+    def test_gnome_profile_activation_does_not_apply_keyd(self):
+        profile = {"id": "test", "name": "Test", "keyd_conf": "unused.conf"}
+        with patch.dict(self.cli, {"is_gnome_wayland": lambda: True,
+                                   "find_profile": lambda _: profile,
+                                   "activate_profile_gnome_wayland": Mock(return_value=ActivationResult.ok_result("uok_test")),
+                                   "apply_keyd": Mock(side_effect=AssertionError("keyd called")),
+                                   "apply_xkb": Mock(side_effect=AssertionError("XKB applied directly"))}):
+            self.cli["cmd_activate"](SimpleNamespace(profile="test"))
+            self.cli["activate_profile_gnome_wayland"].assert_called_once_with(profile)
+        self.assertFalse(self.cli["CURRENT_PROFILE"].exists())
+
+    def test_gnome_restore_is_non_mutating(self):
+        with patch.dict(self.cli, {"is_gnome_wayland": lambda: True,
+                                   "apply_keyd": Mock(side_effect=AssertionError("keyd called")),
+                                   "cmd_activate": Mock(side_effect=AssertionError("activation called"))}):
+            self.cli["cmd_restore"](None)
