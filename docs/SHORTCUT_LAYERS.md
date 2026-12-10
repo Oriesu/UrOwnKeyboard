@@ -41,3 +41,17 @@ El nuevo perfil se denomina **Dvorak esprog (Shortcut layers)** y la fuente es `
 Añade la fuente desde Otros en los ajustes de GNOME. Para la prueba inicial conserva hasta cuatro fuentes configuradas a la vez (puedes retirar Ctrl probe del selector sin despublicarlo). Cierra sesión y entra de nuevo. Prueba los atajos y las distribuciones nativas. La compilación no garantiza la interpretación de todos los atajos por GNOME o las aplicaciones.
 
 Para retirar el perfil, quita primero la fuente de GNOME y ejecuta `python3 uok unpublish layers_probe` y `python3 uok delete layers_probe`. Las reglas del prototipo Control se conservan si sigue publicado.
+
+## GNOME Wayland: native source activation
+
+UOK no longer forces XWayland maps, changes GNOME current/MRU preferences, or applies keyd as a side effect of native source switching. It does not activate a saved layout at startup. The optional source bridge exports two narrow session D-Bus methods: GetCurrent and Activate(type, id). The Shell manager selects the exact existing source; the CLI then checks the reported active source. No polling of old request files or Shell Eval is used. If the bridge is not enabled, use the native menu; UOK does not fake activation.
+
+On GNOME 50 the extension is installed but must be enabled explicitly after logout/login if needed:
+
+```bash
+gnome-extensions enable input-source-bridge@urownkeyboard
+uok activate de
+uok current
+```
+
+Check Super+Space, GNOME menu and UOK in both directions. A profile must be published and added in GNOME Settings before UOK can select it. Native selection does not apply associated keyd remaps. The new bridge is not yet validated on a live GNOME 50 session.

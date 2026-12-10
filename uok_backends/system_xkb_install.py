@@ -78,108 +78,12 @@ def ensure_gnome_source(source_id):
     return ActivationResult.ok_result("Fuente GNOME disponible.")
 
 
-def _set_gsettings_current(index):
-    return run(["gsettings", "set", GNOME_SCHEMA, "current", str(index)])
-
-
-def _set_gsettings_mru_first(source_id):
-    sources = strict_gnome_sources()
-    if sources is None:
-        return subprocess.CompletedProcess([], 1, "", "No se pudo consultar GNOME.")
-    target = ("xkb", source_id)
-    ordered = [target] + [item for item in sources if item != target]
-    return run(["gsettings", "set", GNOME_SCHEMA, "mru-sources", _sources_literal(ordered)])
-
-
-def _gnome_shell_eval(expr):
-    return run([
-        "gdbus", "call", "--session",
-        "--dest", "org.gnome.Shell",
-        "--object-path", "/org/gnome/Shell",
-        "--method", "org.gnome.Shell.Eval",
-        expr,
-    ])
-
-
-def _gnome_shell_activate_source(source_type, source_id):
-    # In GNOME, changing org.gnome.desktop.input-sources current with
-    # gsettings may update dconf without asking GNOME Shell/Mutter to switch
-    # the actual input source. Activate through the Shell manager when possible.
-    #
-    # Do not address inputSources only by numeric index: on several GNOME
-    # versions it is an object/map, not a plain JS array, so inputSources[2]
-    # can evaluate to undefined and org.gnome.Shell.Eval just returns
-    # (false, ''). Find the source by type+id instead.
-    import json as _json
-    st = _json.dumps(str(source_type))
-    sid = _json.dumps(str(source_id))
-    expr = (
-        "(() => { "
-        "const mgr = imports.ui.status.keyboard.getInputSourceManager(); "
-        "const values = Object.values(mgr.inputSources || {}); "
-        f"const src = values.find(s => s && s.type === {st} && s.id === {sid}); "
-        "if (!src) return 'not-found:' + values.map(s => s.type + ':' + s.id).join(','); "
-        "src.activate(); "
-        "return 'activated'; "
-        "})()"
-    )
-    result = _gnome_shell_eval(expr)
-    if result.returncode == 0 and "activated" in (result.stdout or ""):
-        return result
-
-    return result
-
-
-def _sync_xwayland_best_effort(source_id):
-    # The GNOME Wayland compositor uses gsettings/input-sources, but Xwayland
-    # clients can still keep the old XKB map. The UOK indicator already syncs
-    # those clients when activating a GNOME system source; do the same from the
-    # CLI and from UOK profile activation so a profile behaves like its hidden
-    # system-source implementation. This is best-effort and never decides
-    # success/failure of the GNOME activation.
-    layout = (source_id or "").split("+", 1)[0].split(":", 1)[0]
-    if not layout:
-        return
-    env = os.environ.copy()
-    for cmd in (["setxkbmap", layout], ["bash", "-lc", "sleep 0.35; setxkbmap " + shlex.quote(layout)]):
-        try:
-            if cmd[0] == "bash":
-                subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, start_new_session=True)
-            else:
-                run(cmd, env=env)
-        except Exception:
-            pass
-
 def activate_gnome_source_id(source_id):
-    sources = gnome_sources()
-    try:
-        index = sources.index(("xkb", source_id))
-    except ValueError:
+    from . import gnome_wayland
+    sources = strict_gnome_sources()
+    if sources is None or ("xkb", source_id) not in sources:
         return ActivationResult.fail("La fuente XKB no está añadida en GNOME.", source_id)
-
-    # Keep MRU/current coherent first; GNOME uses MRU when cycling sources and
-    # current lets UOK/current reflect the intended state even if Shell needs a
-    # logout to load a newly registered layout.
-    mru = _set_gsettings_mru_first(source_id)
-    if mru.returncode != 0:
-        return ActivationResult.fail("No se pudo actualizar MRU de GNOME.", mru.stderr)
-    current = _set_gsettings_current(index)
-    shell = _gnome_shell_activate_source("xkb", source_id)
-    _sync_xwayland_best_effort(source_id)
-
-    shell_text = ((shell.stdout or "") + (shell.stderr or "")).strip()
-    if shell.returncode == 0 and "activated" in shell_text:
-        return ActivationResult.ok_result("Fuente GNOME activada.")
-    if current.returncode != 0:
-        details = (shell_text or current.stderr or current.stdout or "").strip()
-        return ActivationResult.fail("No se pudo activar la fuente GNOME.", details)
-
-    # gsettings succeeded but Shell did not confirm actual activation. This is
-    # common right after adding a new XKB layout to evdev.xml in the same
-    # Wayland session. Tell callers the intended state is set, but the user may
-    # need to log out once.
-    details = shell_text or "GNOME Shell no confirmó la activación; puede requerir cerrar sesión tras instalar un layout nuevo."
-    return ActivationResult.ok_result("Fuente GNOME marcada como actual; puede requerir cerrar sesión.", details)
+    return gnome_wayland.activate_source("xkb", source_id)
 
 
 def _xml_escape(text):
@@ -229,15 +133,17 @@ def ensure_profile_available_in_gnome(profile):
 
 
 def activate_profile_gnome_wayland(profile):
-    available = ensure_profile_available_in_gnome(profile)
-    if not available.ok:
-        return available
-    system_id = available.message
-    activated = activate_gnome_source_id(system_id)
+    from . import user_xkb
+    try:
+        sid = user_xkb.published_source_id(profile)
+    except (user_xkb.PublicationError, OSError) as exc:
+        return ActivationResult.fail("Cannot verify the user XKB publication", str(exc))
+    if not sid:
+        return ActivationResult.fail("Publish this profile with uok publish, then add it in GNOME Settings.")
+    activated = activate_gnome_source_id(sid)
     if not activated.ok:
         return activated
-    return ActivationResult.ok_result(system_id)
-
+    return ActivationResult.ok_result(sid)
 
 
 def remove_system_layouts(system_ids):

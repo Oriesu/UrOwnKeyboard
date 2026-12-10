@@ -12,7 +12,8 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("AyatanaAppIndicator3", "0.1")
 from gi.repository import Gtk, GLib
 from gi.repository import AyatanaAppIndicator3 as AppIndicator3
-from uok_backends import system_sources, profile_inventory
+from uok_backends import system_sources, profile_inventory, gnome_wayland
+from uok_backends.session import is_gnome_wayland
 from uok_backends import x11 as uok_x11_backend
 from uok_backends import keyd as uok_keyd_backend
 from uok_backends.profile_store import safe_id, unique_layout_id
@@ -49,6 +50,8 @@ def source_label(source_type, source_id):
     return f"{source_type}: {source_id}"
 
 def sync_xwayland_for_xkb_source(source_type, source_id):
+    if is_gnome_wayland():
+        return False
     if source_type != "xkb":
         return False
     layout = (source_id or "").split("+", 1)[0].split(":", 1)[0]
@@ -92,6 +95,13 @@ def get_sources():
 
 def get_gnome_current_source():
     sources = get_sources()
+    if is_gnome_wayland():
+        source = gnome_wayland.current_source()
+        if source is None or source not in sources:
+            return None
+        kind, sid = source
+        return {"index": sources.index(source), "source_type": kind,
+                "source_id": sid, "name": source_label(kind, sid)}
     if not sources:
         return None
     source_type, source_id = sources[0][:2]
@@ -136,6 +146,13 @@ def aplicar_xkb_source_sync(source_type, source_id):
 
 def activar_gnome_source(index, source_type, source_id):
     label = source_label(source_type, source_id)
+    if is_gnome_wayland():
+        result = gnome_wayland.activate_source(source_type, source_id)
+        if not result.ok:
+            show_error("UrOwnKeyboard - GNOME", result.message + "\n" + result.details)
+            return
+        notify("Keyboard", label + " activated")
+        return
     try:
         aplicar_keyd_off_sync()
     except Exception:
@@ -178,6 +195,15 @@ def abrir_ajustes_teclado(_item=None):
     notify("UrOwnKeyboard", "No se pudo abrir la configuración de teclado del sistema.")
 
 def verify_uok_profile_applied(profile_id):
+    if is_gnome_wayland():
+        from uok_backends import user_xkb
+        profile = next((p for p in load_profiles() if p.get("id") == profile_id), None)
+        try:
+            sid = user_xkb.published_source_id(profile) if profile else None
+        except (user_xkb.PublicationError, OSError):
+            sid = None
+        ok = sid is not None and gnome_wayland.current_source() == ("xkb", sid)
+        return ok, "" if ok else "GNOME did not confirm this profile."
     # Los perfiles UOK se aplican con xkbcomp. En ese caso setxkbmap -query
     # puede seguir mostrando el layout base anterior, por ejemplo "es".
     # La fuente fiable aquí es current-profile.json, escrito por uok activate.
@@ -199,6 +225,9 @@ except Exception as exc:
     print(f'UOK profile UI backend disabled: {exc}')
 
 def sincronizar_estado_al_arrancar():
+    if is_gnome_wayland():
+        # GNOME owns the live map. Startup must be observational only.
+        return
     profile = get_current_profile()
     if profile and profile.get("type") == "imported-profile" and profile.get("id"):
         uok_bin = UOK_BIN if UOK_BIN.exists() else Path.home() / ".local" / "bin" / "uok"
@@ -386,7 +415,7 @@ def activar_profile(profile):
         return
 
     # Use the same activation path as the CLI; never guess a system source.
-    diagnostic = uok_keyd_profile_diagnostic(profile)
+    diagnostic = "" if is_gnome_wayland() else uok_keyd_profile_diagnostic(profile)
     uok_bin = UOK_BIN if UOK_BIN.exists() else Path("uok")
     result = run_menu_cmd([str(uok_bin), "activate", profile_id])
     combined = "\n".join(x.strip()
@@ -397,7 +426,7 @@ def activar_profile(profile):
     if result.returncode != 0:
         show_error("UrOwnKeyboard",combined or "Could not activate configuration.")
         return
-    if "WARNING:" in combined or "keyd" in result.stderr.lower():
+    if not is_gnome_wayland() and ("WARNING:" in combined or "keyd" in result.stderr.lower()):
         show_error("UrOwnKeyboard - keyd", combined)
     ok, msg = verify_uok_profile_applied(profile_id)
     if not ok:

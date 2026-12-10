@@ -24,7 +24,7 @@ from uok_backends.system_xkb_install import (
     system_xkb_root,
     SYSTEM_XKB_WRITE_BLOCKED,
 )
-from uok_backends import system_sources, user_xkb, profile_inventory
+from uok_backends import system_sources, user_xkb, profile_inventory, gnome_wayland
 from uok_backends.system_xkb_install import strict_gnome_sources
 from uok_backends.source_utils import source_id_to_include
 
@@ -160,17 +160,18 @@ def activate_system_source(source):
     label = source["name"]
     if source_type != "xkb":
         raise SystemExit(f"UOK CLI sólo puede activar fuentes XKB del sistema por ahora: {source_type}:{source_id}")
-    keyd_result = apply_keyd("")
     keyd_warning = ""
-    if keyd_result.returncode != 0:
-        keyd_warning = "WARNING: keyd could not be disabled. The layout was activated, but previous keyd remaps may remain."
     if is_gnome_wayland():
         result = activate_gnome_source_id(source_id)
         if not result.ok:
             details = ("\n\n" + result.details) if result.details else ""
             raise SystemExit(result.message + details)
-        desktop = "gnome-wayland"
+        print(f"Active system source: {label} ({source_id})")
+        return
     else:
+        keyd_result = apply_keyd("")
+        if keyd_result.returncode != 0:
+            keyd_warning = "WARNING: keyd could not be disabled. Previous keyd remaps may remain."
         result = setxkbmap_apply_source(source_type, source_id)
         if result.returncode != 0:
             raise SystemExit("No se pudo activar la fuente XKB del sistema.\n\n" + ((result.stderr or result.stdout or "").strip()))
@@ -202,6 +203,9 @@ def cmd_list(_args):
             current = {}
     current_id = current.get("id")
     current_source = (current.get("source_type"), current.get("source_id")) if current.get("type") == "gnome-source" else None
+    if is_gnome_wayland():
+        current_id = None
+        current_source = gnome_wayland.current_source()
     if sources:
         print("System sources:")
         for index, source_type, source_id in sources:
@@ -282,32 +286,19 @@ def cmd_activate(args):
             return activate_system_source(source)
         raise SystemExit(f"Configuration or system source does not exist: {args.profile}")
     layout_id = profile["id"]
-    if profile.get("shortcut_probe"):
-        raise SystemExit("Select the published shortcut probe from native GNOME Settings; CLI activation is not validated.")
+    if profile.get("shortcut_probe") and not is_gnome_wayland():
+        raise SystemExit("Shortcut probe activation is only supported through GNOME's published XKB source.")
     keyd_conf = profile.get("keyd_conf")
     keyd_warning = ""
 
     if is_gnome_wayland():
-        # Ensure profile is installed/added, then activate its hidden GNOME source.
         result = activate_profile_gnome_wayland(profile)
         if not result.ok:
             details = ("\n\n" + result.details) if result.details else ""
             raise SystemExit(result.message + details)
-        system_id = result.message
-        keyd_result = apply_keyd(keyd_conf)
-        if keyd_result.returncode != 0 and keyd_conf:
-            keyd_warning = "WARNING: keyd could not be applied. The GNOME Wayland layout was activated, but physical shortcuts/remaps were not."
-        current = dict(profile)
-        current["type"] = "imported-profile"
-        current["desktop"] = "gnome-wayland"
-        current["system_xkb_id"] = system_id
-        current["wayland_ready"] = True
-        if keyd_warning:
-            current["keyd_warning"] = keyd_warning
-        CURRENT_PROFILE.write_text(json.dumps(current, indent=2, ensure_ascii=False))
-        print(f"Active configuration: {profile['name']} ({layout_id})")
-        if keyd_warning:
-            print(keyd_warning, file=sys.stderr)
+        print(f"Active configuration: {profile['name']} ({result.message})")
+        if keyd_conf:
+            print("Note: associated keyd remaps were not applied in GNOME Wayland.", file=sys.stderr)
         return
 
     # keyd es opcional. Si falla, avisamos pero no bloqueamos XKB.
@@ -464,12 +455,23 @@ def cmd_cleanup_wayland(args):
 
 
 def cmd_current(_args):
+    if is_gnome_wayland():
+        source = gnome_wayland.current_source()
+        if source is None:
+            print("GNOME active source unknown; enable the UOK source bridge.")
+            return
+        print(json.dumps({"type": "gnome-source", "source_type": source[0],
+                          "source_id": source[1], "desktop": "gnome-wayland"}, indent=2))
+        return
     if not CURRENT_PROFILE.exists():
         print("No active configuration registered by UrOwnKeyboard.")
         return
     print(CURRENT_PROFILE.read_text())
 
 def cmd_show_keyd(_args):
+    if is_gnome_wayland():
+        print("UOK does not apply keyd profiles in GNOME Wayland.")
+        return
     if not CURRENT_PROFILE.exists():
         print("No active configuration registered by UrOwnKeyboard.")
         return
@@ -485,6 +487,9 @@ def cmd_show_keyd(_args):
     print(path.read_text())
 
 def cmd_restore(_args):
+    if is_gnome_wayland():
+        print("GNOME owns the input source; no saved map or keyd state was restored.")
+        return
     ensure_dirs()
     if not CURRENT_PROFILE.exists():
         result = apply_keyd("")

@@ -113,6 +113,9 @@ def uok_profile_is_current(profile):
         and current.get("id") == profile.get("id"))
 
 def uok_safe_before_delete_profile(profile):
+    if is_gnome_wayland():
+        # Publication and configured-source guards run before this function.
+        return True
     if not uok_profile_is_current(profile):
         return True
     # Primero apagar keyd si el perfil activo tenía keyd asociado.
@@ -178,6 +181,19 @@ def eliminar_configuracion(_):
     _restart_indicator()
 
 def get_current_profile():
+    if is_gnome_wayland():
+        from uok_backends import gnome_wayland
+        source = gnome_wayland.current_source()
+        if source is None:
+            return None
+        kind, sid = source
+        for profile in load_profiles():
+            try:
+                if kind == "xkb" and user_xkb.published_source_id(profile) == sid:
+                    return dict(profile, type="imported-profile", system_xkb_id=sid)
+            except (user_xkb.PublicationError, OSError):
+                continue
+        return {"type": "gnome-source", "source_type": kind, "source_id": sid, "name": sid}
     if CURRENT_PROFILE.exists():
         try:
             return json.loads(CURRENT_PROFILE.read_text())
@@ -186,6 +202,10 @@ def get_current_profile():
     return None
 
 def get_xkb_spec_actual():
+    if is_gnome_wayland():
+        from uok_backends import gnome_wayland
+        source = gnome_wayland.current_source()
+        return source[1] if source and source[0] == "xkb" else ""
     profile = get_current_profile()
     if profile and profile.get("type") == "imported-profile" and profile.get("id"):
         # Para gkbd-keyboard-display en GNOME Wayland hace falta el ID técnico

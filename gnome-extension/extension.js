@@ -1,95 +1,36 @@
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Keyboard from 'resource:///org/gnome/shell/ui/status/keyboard.js';
-import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 
-function getInputSourceManager() {
-    try {
-        if (Keyboard && typeof Keyboard.getInputSourceManager === 'function')
-            return Keyboard.getInputSourceManager();
-    } catch (e) {
-    }
-
-    return null;
-}
+const IFACE = '<node><interface name="org.urownkeyboard.InputSources">' +
+    '<method name="GetCurrent"><arg type="s" direction="out"/><arg type="s" direction="out"/></method>' +
+    '<method name="Activate"><arg type="s" direction="in"/><arg type="s" direction="in"/>' +
+    '<arg type="b" direction="out"/></method></interface></node>';
 
 export default class UokInputSourceBridge extends Extension {
     enable() {
-        this._requestTimeoutId = 0;
-        this._lastRequest = '';
-        this._startRequestWatcher();
+        this._object = Gio.DBusExportedObject.wrapJSObject(IFACE, this);
+        this._object.export(Gio.DBus.session, '/org/urownkeyboard/InputSources');
     }
 
     disable() {
-        if (this._requestTimeoutId) {
-            GLib.source_remove(this._requestTimeoutId);
-            this._requestTimeoutId = 0;
-        }
+        this._object?.unexport();
+        this._object = null;
     }
 
-    _requestPath() {
-        const dir = GLib.build_filenamev([
-            GLib.get_home_dir(),
-            '.config',
-            'teclado-indicador',
-        ]);
-
-        return GLib.build_filenamev([
-            dir,
-            'gnome-wayland-source-request',
-        ]);
+    GetCurrent() {
+        const source = Keyboard.getInputSourceManager()?.currentSource;
+        return [source?.type ?? '', source?.id ?? ''];
     }
 
-    _startRequestWatcher() {
-        this._requestTimeoutId = GLib.timeout_add_seconds(
-            GLib.PRIORITY_DEFAULT,
-            1,
-            () => {
-                this._processRequest();
-                return GLib.SOURCE_CONTINUE;
-            }
-        );
-    }
-
-    _processRequest() {
-        const path = this._requestPath();
-        const file = Gio.File.new_for_path(path);
-
-        if (!file.query_exists(null))
-            return;
-
-        let contents;
-        try {
-            [, contents] = file.load_contents(null);
-        } catch (e) {
-            return;
-        }
-
-        const text = new TextDecoder().decode(contents).trim();
-
-        if (!text || text === this._lastRequest)
-            return;
-
-        this._lastRequest = text;
-
-        const parts = text.split(/\s+/);
-        const index = parseInt(parts[0]);
-
-        if (Number.isNaN(index))
-            return;
-
-        this._activateInputSource(index);
-    }
-
-    _activateInputSource(index) {
-        const manager = getInputSourceManager();
-
-        if (!manager || !manager.inputSources)
-            return;
-
-        const source = manager.inputSources[index];
-
-        if (source && typeof source.activate === 'function')
+    Activate(kind, id) {
+        const manager = Keyboard.getInputSourceManager();
+        const source = Object.values(manager?.inputSources ?? {}).find(
+            item => item && item.type === kind && item.id === id);
+        if (!source || typeof source.activate !== 'function')
+            return false;
+        if (manager.currentSource !== source)
             source.activate();
+        return true;
     }
 }
