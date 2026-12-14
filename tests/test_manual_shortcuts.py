@@ -1,0 +1,67 @@
+import unittest
+from unittest.mock import patch
+from uok_backends import shortcut_model as model, manual_shortcuts as manual
+
+
+def binding(key, mods, target, target_mods=None):
+    return {"trigger": {"key": key, "modifiers": mods},
+            "action": {"type": "remap", "key": target,
+                       "modifiers": mods if target_mods is None else target_mods}}
+
+
+def config(*bindings, reference="qwerty"):
+    return {"version": 1, "reference": reference, "bindings": list(bindings)}
+
+
+class ManualShortcutsTests(unittest.TestCase):
+    def test_normalizes_and_rejects_duplicate_trigger(self):
+        a = binding("AC06", ["shift", "ctrl"], "z")
+        b = binding("AC06", ["ctrl", "shift"], "x")
+        self.assertEqual(model.normalize(config(a))["bindings"][0]["trigger"]["modifiers"], ["ctrl", "shift"])
+        with self.assertRaises(ValueError):
+            model.normalize(config(a, b))
+
+    def test_manual_group_only_for_exact_trigger_modifiers(self):
+        _, groups, states = manual.plan(config(binding("AC06", ["ctrl"], "z")))
+        self.assertEqual(len(groups), 2)
+        self.assertNotEqual(states["ctrl"], states["ctrl+shift"])
+        self.assertEqual(states["alt"], states["ctrl+shift"])
+        self.assertEqual(states["ctrl+altgr"], 0)
+        self.assertEqual(states[""], 0)
+
+    def test_same_remap_for_shift_can_share_group(self):
+        _, groups, states = manual.plan(config(binding("AC06", ["ctrl"], "z"),
+                                               binding("AC06", ["ctrl", "shift"], "z")))
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(states["ctrl"], states["ctrl+shift"])
+
+    def test_group_budget_and_modifier_change_refused(self):
+        with self.assertRaises(ValueError):
+            manual.plan(config(binding("AC06", ["ctrl"], "z"),
+                               binding("AC06", ["alt"], "x")))
+        with self.assertRaises(ValueError):
+            manual.plan(config(binding("AC06", ["ctrl"], "z", ["alt"])))
+
+    def test_command_is_modelled_but_not_executed_by_backend(self):
+        data = config({"trigger": {"key": "AC06", "modifiers": ["ctrl"]},
+                       "action": {"type": "command", "argv": ["example", "--arg"]}})
+        self.assertEqual(model.normalize(data)["bindings"][0]["action"]["type"], "command")
+        with self.assertRaises(ValueError):
+            manual.plan(data)
+
+    def test_original_reference_can_be_manual_only(self):
+        _, groups, states = manual.plan(config(binding("AC06", ["ctrl"], "z"), reference="original"))
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(states["alt"], 0)
+
+    def test_emits_variant_without_changing_original_section(self):
+        original = 'default partial alphanumeric_keys xkb_symbols "basic" { include "us(dvorak)" };'
+        symbols, manifest, _ = manual.build(original, config(binding("AC06", ["ctrl"], "z")), verify=False)
+        self.assertTrue(symbols.startswith(original))
+        self.assertIn('symbols[Group1] = [ z, Z ]', symbols)
+        self.assertEqual(len(manifest["groups"]), 2)
+
+    def test_real_compilation(self):
+        original = 'default partial alphanumeric_keys xkb_symbols "basic" { include "us(dvorak)" include "level3(ralt_switch)" };'
+        manual.build(original, config(binding("AC06", ["ctrl"], "z"),
+                                      binding("AC06", ["ctrl", "shift"], "z")))
