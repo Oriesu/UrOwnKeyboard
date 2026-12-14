@@ -85,6 +85,41 @@ class SystemXkbSafetyTests(unittest.TestCase):
         self.run.return_value = subprocess.CompletedProcess([], 0, "[('xkb', 'uok_test')]", "")
         self.assertTrue(xkb.remove_profile_system_layout(self.profile).ok)
 
+    def test_local_probe_does_not_adopt_same_named_global_symbols(self):
+        profile = {"id": "layers_probe", "type": "imported-profile",
+                   "shortcut_probe": "layers-v1"}
+        native = self.symbols / "layers_probe"
+        native.write_text("unowned global symbols")
+        self.run.return_value = subprocess.CompletedProcess([], 0, "[('xkb', 'es')]", "")
+        with patch("uok_backends.user_xkb.publication_exists", return_value=False):
+            self.assertTrue(xkb.remove_profile_system_layout(profile).ok)
+        self.assertEqual(native.read_text(), "unowned global symbols")
+
+    def test_local_probe_keeps_marked_legacy_registration(self):
+        profile = {"id": "layers_probe", "type": "imported-profile",
+                   "shortcut_probe": "layers-v1"}
+        self.rules.write_text("<!-- UOK layout: layers_probe -->")
+        with patch("uok_backends.user_xkb.publication_exists", return_value=False):
+            self.assertFalse(xkb.remove_profile_system_layout(profile).ok)
+        self.run.assert_not_called()
+
+    def test_local_probe_checks_publication_and_both_source_ids(self):
+        profile = {"id": "layers_probe", "type": "imported-profile",
+                   "shortcut_probe": "layers-v1"}
+        with patch("uok_backends.user_xkb.publication_exists", return_value=True):
+            self.assertFalse(xkb.remove_profile_system_layout(profile).ok)
+        with patch("uok_backends.user_xkb.publication_exists", return_value=False):
+            for sid in ("layers_probe", "uok_layers_probe", "uok_layers_probe+basic"):
+                self.run.return_value = subprocess.CompletedProcess([], 0, repr([("xkb", sid)]), "")
+                self.assertFalse(xkb.remove_profile_system_layout(profile).ok)
+
+    def test_probe_with_legacy_metadata_still_checks_global_resources(self):
+        profile = {"id": "layers_probe", "type": "imported-profile",
+                   "shortcut_probe": "layers-v1", "system_xkb_id": "layers_probe"}
+        (self.symbols / "layers_probe").write_text("legacy")
+        self.assertFalse(xkb.remove_profile_system_layout(profile).ok)
+        self.run.assert_not_called()
+
     def test_global_resource_blocks_before_gnome_mutation(self):
         (self.symbols / "test").write_text("registered")
         self.assertFalse(xkb.remove_profile_system_layout(self.profile).ok)

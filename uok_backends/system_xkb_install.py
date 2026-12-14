@@ -175,13 +175,37 @@ def remove_profile_system_layout(profile):
     ids = profile_system_xkb_ids(profile)
     if not ids:
         return ActivationResult.ok_result("Sin layout de sistema.")
-    result = remove_system_layouts(ids)
-    if not result.ok:
-        return result
+    # Reserved shortcut probes were created exclusively for user-XKB.
+    # A same-named package/system symbol is not their publication. Never
+    # touch that resource, and do not infer legacy ownership from its name.
+    from . import user_xkb
+    local_probe = (
+        profile.get("type") == "imported-profile"
+        and not profile.get("wayland_ready")
+        and not profile.get("system_xkb_id")
+        and profile.get("id") in user_xkb.PROBE_MARKERS
+        and profile.get("shortcut_probe") == user_xkb.PROBE_MARKERS[profile["id"]]
+    )
+    if local_probe:
+        try:
+            if user_xkb.publication_exists(profile):
+                return ActivationResult.fail("Unpublish the user XKB layout before deleting this profile.")
+            text = EVDEV_XML.read_text(encoding="utf-8")
+            if re.search(r"<!--\s*UOK layout:\s*" + re.escape(profile["id"]) + r"\s*-->", text):
+                return ActivationResult.fail(SYSTEM_XKB_WRITE_BLOCKED,
+                                             "Registro global marcado por UOK: " + profile["id"])
+            ids = sorted(set(ids) | {user_xkb.source_id(profile)})
+        except (user_xkb.PublicationError, OSError, UnicodeError) as exc:
+            return ActivationResult.fail("No se pudo verificar el registro XKB.", str(exc))
+    else:
+        result = remove_system_layouts(ids)
+        if not result.ok:
+            return result
     sources = strict_gnome_sources()
     if sources is None:
         return ActivationResult.fail("No se pudo consultar la lista de fuentes GNOME.")
-    if any(("xkb", system_id) in sources for system_id in ids):
+    if any(kind == "xkb" and (sid == system_id or sid.startswith(system_id + "+"))
+           for kind, sid in sources for system_id in ids):
         return ActivationResult.fail(
             SYSTEM_XKB_WRITE_BLOCKED,
             "Existe una referencia GNOME; se conserva el perfil para no dejar referencias rotas.",
