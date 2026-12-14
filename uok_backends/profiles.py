@@ -6,7 +6,7 @@ from pathlib import Path
 from uok_backends.profile_store import load_profiles as profile_store_load_profiles, delete_file_if_safe
 from uok_backends.system_xkb_install import remove_profile_system_layout
 from uok_backends.session import is_gnome_wayland
-from uok_backends import user_xkb
+from uok_backends import user_xkb, profile_removal
 
 _APP = None
 
@@ -156,8 +156,7 @@ def eliminar_configuracion(_):
         return
     try:
         if user_xkb.publication_exists(profile):
-            notify("UrOwnKeyboard", "Unpublish the user XKB layout before deleting this profile.")
-            return
+            profile_removal.prepare_delete(profile)
     except (user_xkb.PublicationError, OSError) as exc:
         notify("UrOwnKeyboard", str(exc))
         return

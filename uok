@@ -24,7 +24,7 @@ from uok_backends.system_xkb_install import (
     system_xkb_root,
     SYSTEM_XKB_WRITE_BLOCKED,
 )
-from uok_backends import system_sources, user_xkb, profile_inventory, gnome_wayland
+from uok_backends import system_sources, user_xkb, profile_inventory, gnome_wayland, profile_removal
 from uok_backends.system_xkb_install import strict_gnome_sources
 from uok_backends.source_utils import source_id_to_include
 
@@ -386,7 +386,7 @@ def cmd_unpublish(args):
     if not profile:
         raise SystemExit("Configuration does not exist: " + args.profile)
     try:
-        sid = user_xkb.unpublish(profile, strict_gnome_sources())
+        sid = profile_removal.unpublish_owned(profile)
     except (user_xkb.PublicationError, OSError) as exc:
         raise SystemExit(str(exc))
     print("User XKB layout unpublished: " + sid)
@@ -399,7 +399,7 @@ def cmd_delete(args):
 
     try:
         if user_xkb.publication_exists(profile):
-            raise SystemExit("Unpublish the user XKB layout before deleting this profile.")
+            profile_removal.prepare_delete(profile)
     except (user_xkb.PublicationError, OSError) as exc:
         raise SystemExit(str(exc))
 
