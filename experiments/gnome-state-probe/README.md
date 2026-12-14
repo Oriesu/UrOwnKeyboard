@@ -19,8 +19,7 @@ key has not already been processed. Do not treat this as a production fix.
 From the repository root:
 
 ```bash
-uok import --name "State probe" --xkb "$HOME/.xkb/symbols/dvorak_esprog"
-uok publish state_probe
+uok create-state-probe dvorak_esprog
 uok list
 gnome-extensions disable group-probe@urownkeyboard
 EXT="$HOME/.local/share/gnome-shell/extensions/state-probe@urownkeyboard"
@@ -28,8 +27,9 @@ mkdir -p "$EXT"
 cp experiments/gnome-state-probe/{metadata.json,extension.js} "$EXT/"
 ```
 
-Add **State probe** (uok_state_probe) to GNOME's input sources, preserving
-the existing native sources. Log out/in so the new extension is discovered.
+The command creates a dedicated copy, publishes it and appends its verified
+source without changing other sources or the active layout. It can be retried
+if registration failed. Log out/in so the new extension and layout are discovered.
 Enable state-probe@urownkeyboard explicitly. Do not enable both experimental
 extensions together. The original source bridge may stay enabled.
 
@@ -40,6 +40,6 @@ presses, then rapid Ctrl+C/Ctrl+V and ordinary typing immediately after
 release. Check actual applications, native GNOME switching, Super+Space,
 and native Spanish/German. A slow test passing is insufficient.
 
-Rollback: select Spanish, disable state-probe@urownkeyboard, remove
-uok_state_probe from the GNOME selector if desired; log out/in if needed.
-The working group-probe extension and profile are unchanged.
+Rollback: select a native layout, disable state-probe@urownkeyboard and run
+`uok delete state_probe` to detach, unpublish and delete the test profile.
+The earlier group-probe extension and the original profile are unchanged.

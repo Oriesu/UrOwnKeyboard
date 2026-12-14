@@ -24,7 +24,7 @@ from uok_backends.system_xkb_install import (
     system_xkb_root,
     SYSTEM_XKB_WRITE_BLOCKED,
 )
-from uok_backends import system_sources, user_xkb, profile_inventory, gnome_wayland, profile_removal
+from uok_backends import system_sources, user_xkb, profile_inventory, gnome_wayland, profile_removal, state_probe
 from uok_backends.system_xkb_install import strict_gnome_sources
 from uok_backends.source_utils import source_id_to_include
 
@@ -367,6 +367,22 @@ def cmd_create_shortcut_probe(args):
         raise SystemExit(str(exc))
     print("Created local shortcut probe: " + probe_id)
     print("Use uok publish " + probe_id + ", then select in GNOME Settings.")
+
+
+def cmd_create_state_probe(args):
+    """Prepare a separate GNOME Wayland modifier-state experiment."""
+    if not is_gnome_wayland():
+        raise SystemExit("The state probe requires GNOME Wayland.")
+    original = find_profile(args.profile)
+    if not original:
+        raise SystemExit("Configuration does not exist: " + args.profile)
+    try:
+        sid = state_probe.prepare(original, PROFILES, XKB_DIR, USER_XKB)
+    except (user_xkb.PublicationError, OSError, ValueError, KeyError) as exc:
+        raise SystemExit(str(exc))
+    print("State probe created, published and registered: " + sid)
+    print("Enable the experimental state-probe extension before activating it.")
+    refresh_graphical_indicator()
 
 
 def cmd_publish(args):
@@ -754,6 +770,9 @@ Command-specific help:
     p.add_argument("--layers", nargs="+", choices=user_xkb.shortcut_layers.LAYERS, default=list(user_xkb.shortcut_layers.LAYERS))
     p.add_argument("--overrides", help="JSON file of per-key exceptions")
     p.set_defaults(func=cmd_create_shortcut_probe)
+    p = sub.add_parser("create-state-probe", help="Prepare and register an experimental GNOME state profile")
+    p.add_argument("profile", help="Original UOK configuration ID or name")
+    p.set_defaults(func=cmd_create_state_probe)
     p = sub.add_parser("publish", help="Publish a profile into user XKB (experimental)")
     p.add_argument("profile", help="Configuration ID or name")
     p.set_defaults(func=cmd_publish)
