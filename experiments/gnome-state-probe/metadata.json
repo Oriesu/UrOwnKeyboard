@@ -1,0 +1,9 @@
+{
+  "uuid": "state-probe@urownkeyboard",
+  "name": "UrOwnKeyboard State Probe (experimental)",
+  "description": "Test modifier-state group selection on GNOME Shell 50; asynchronous, not production.",
+  "shell-version": [
+    "50"
+  ],
+  "version": 1
+}
