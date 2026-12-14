@@ -201,6 +201,12 @@ def remove_profile_system_layout(profile):
         result = remove_system_layouts(ids)
         if not result.ok:
             return result
+    # The canonical user publication ID is not a historical alias. A
+    # dangling reference must not survive deletion of its local profile.
+    try:
+        ids = sorted(set(ids) | {user_xkb.source_id(profile)})
+    except user_xkb.PublicationError as exc:
+        return ActivationResult.fail("Identificador XKB inválido.", str(exc))
     sources = strict_gnome_sources()
     if sources is None:
         return ActivationResult.fail("No se pudo consultar la lista de fuentes GNOME.")

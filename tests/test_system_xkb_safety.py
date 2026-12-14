@@ -82,8 +82,12 @@ class SystemXkbSafetyTests(unittest.TestCase):
     def test_no_historical_aliases_are_inferred(self):
         self.assertEqual(xkb.profile_system_xkb_ids(self.profile), ["test"])
         self.assertEqual(xkb.profile_system_xkb_ids({"id": "test", "system_xkb_id": "explicit"}), ["explicit", "test"])
-        self.run.return_value = subprocess.CompletedProcess([], 0, "[('xkb', 'uok_test')]", "")
+        self.run.return_value = subprocess.CompletedProcess([], 0, "[('xkb', 'uok_other')]", "")
         self.assertTrue(xkb.remove_profile_system_layout(self.profile).ok)
+
+    def test_dangling_canonical_user_reference_blocks_local_delete(self):
+        self.run.return_value = subprocess.CompletedProcess([], 0, "[('xkb', 'uok_test')]", "")
+        self.assertFalse(xkb.remove_profile_system_layout(self.profile).ok)
 
     def test_local_probe_does_not_adopt_same_named_global_symbols(self):
         profile = {"id": "layers_probe", "type": "imported-profile",
