@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "reference": "qwerty",
+  "bindings": [
+    {
+      "trigger": {
+        "key": "AC06",
+        "modifiers": [
+          "ctrl"
+        ]
+      },
+      "action": {
+        "type": "remap",
+        "key": "z",
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "trigger": {
+        "key": "AC06",
+        "modifiers": [
+          "ctrl",
+          "shift"
+        ]
+      },
+      "action": {
+        "type": "remap",
+        "key": "z",
+        "modifiers": [
+          "ctrl",
+          "shift"
+        ]
+      }
+    }
+  ]
+}

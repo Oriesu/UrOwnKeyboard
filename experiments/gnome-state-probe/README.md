@@ -43,3 +43,28 @@ and native Spanish/German. A slow test passing is insufficient.
 Rollback: select a native layout, disable state-probe@urownkeyboard and run
 `uok delete state_probe` to detach, unpublish and delete the test profile.
 The earlier group-probe extension and the original profile are unchanged.
+
+## Manual shortcuts (experimental)
+
+The shared shortcut model supports a reference and explicit physical-key bindings.
+The state backend currently implements only ASCII-letter remaps with unchanged
+Ctrl/Alt/Super modifiers (optional Shift), no AltGr overrides, and a maximum of
+two distinct shortcut maps besides the base and GNOME locale groups. Other action
+types (disable, desktop action, command, changed output modifiers) are modelled
+but explicitly rejected by this backend. No commands are executed.
+
+To replace the old experiment, disable its extension before deleting the profile:
+
+```bash
+uok activate es
+gnome-extensions disable state-probe@urownkeyboard
+uok delete state_probe
+uok create-state-probe dvorak_esprog --shortcuts experiments/gnome-state-probe/manual-example.json
+```
+
+Copy the updated extension as above, log out/in, enable it, and select state_probe.
+The example remaps physical H (AC06) with Ctrl or Ctrl+Shift to logical Z with
+those modifiers. Other shortcut combinations use QWERTY. Verify Ctrl+H undo,
+Ctrl+Shift+H redo, Alt+H unchanged, normal typing, and AltGr before/after Ctrl.
+The compiler validates the generated multi-group map with libxkbcommon before
+publication. Application behavior and asynchronous group races still need testing.

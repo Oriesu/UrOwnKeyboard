@@ -2,13 +2,13 @@
 from pathlib import Path
 import json
 
-from . import profile_removal, system_xkb_install as system, user_xkb
+from . import profile_removal, system_xkb_install as system, user_xkb, manual_shortcuts
 
 PROFILE_ID = "state_probe"
 MARKER = "gnome-state-v1"
 
 
-def prepare(original, profiles_dir, symbols_dir, legacy_symbols_dir):
+def prepare(original, profiles_dir, symbols_dir, legacy_symbols_dir, shortcuts=None):
     """Create/resume a dedicated local profile, publish, and append its source.
 
     A failed publication or registration leaves a recoverable local profile.
@@ -31,6 +31,11 @@ def prepare(original, profiles_dir, symbols_dir, legacy_symbols_dir):
         "xkb_file": str(symbols), "state_probe": MARKER,
         "state_probe_base": base_id,
     }
+    if shortcuts is not None:
+        generated, manifest, config = manual_shortcuts.build(data.decode("utf-8"), shortcuts)
+        data = generated.encode("utf-8")
+        profile["shortcuts"] = config
+        profile["state_probe_plan"] = manifest
     sid = user_xkb.source_id(profile)
     if any(p.is_symlink() for p in (profile_path, symbols, legacy)) or legacy.exists():
         raise user_xkb.PublicationError("State probe path is occupied or redirected")
@@ -40,7 +45,7 @@ def prepare(original, profiles_dir, symbols_dir, legacy_symbols_dir):
     existing = profile_path.exists()
     if existing:
         if json.loads(profile_path.read_text(encoding="utf-8")) != profile:
-            raise user_xkb.PublicationError("Existing state_probe is not this experiment")
+            raise user_xkb.PublicationError("Existing state_probe has different settings; delete it before recreating")
         if not symbols.is_file() or symbols.read_bytes() != data:
             raise user_xkb.PublicationError("State probe differs from original; delete it before recreating")
     elif symbols.exists() or user_xkb.publication_exists(profile):

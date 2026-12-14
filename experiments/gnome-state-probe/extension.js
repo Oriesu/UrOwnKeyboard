@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Keyboard from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 import * as KeyboardManager from 'resource:///org/gnome/shell/misc/keyboardManager.js';
@@ -8,11 +9,52 @@ const PROBE = 'uok_state_probe';
 const REFERENCE = 'us+altgr-intl';
 const MASK = Clutter.ModifierType;
 
-function wantedGroup(mods) {
+function readPlan() {
+    const path = GLib.build_filenamev([GLib.get_home_dir(), '.config',
+        'teclado-indicador', 'profiles', 'state_probe.json']);
+    const [ok, bytes] = GLib.file_get_contents(path);
+    if (!ok)
+        throw new Error('Cannot read state probe profile');
+    const profile = JSON.parse(new TextDecoder().decode(bytes));
+    if (profile.id !== 'state_probe' || profile.state_probe !== 'gnome-state-v1')
+        throw new Error('Unknown state probe identity');
+    const plan = profile.state_probe_plan;
+    if (!plan)
+        return null;
+    if (!Array.isArray(plan.groups) || plan.groups.length > 2 ||
+        !plan.states || typeof plan.states !== 'object')
+        throw new Error('Invalid state probe group plan');
+    for (const group of plan.groups) {
+        const native = (group.layout === 'us' && group.variant === 'altgr-intl') ||
+            (['de', 'fr'].includes(group.layout) && group.variant === '');
+        const generated = group.layout === PROBE &&
+            /^uok_shortcuts_[12]$/.test(group.variant);
+        if (!native && !generated)
+            throw new Error('Unknown shortcut group');
+    }
+    const names = ['ctrl', 'alt', 'super', 'shift', 'altgr'];
+    for (let bits = 0; bits < 32; bits++) {
+        const key = names.filter((_, i) => bits & (1 << i)).join('+');
+        const index = plan.states[key];
+        if (!Number.isInteger(index) || index < 0 || index > plan.groups.length ||
+            ((bits & 16 || !(bits & 7)) && index !== 0))
+            throw new Error('Invalid shortcut state mapping');
+    }
+    return plan;
+}
+
+function wantedGroup(mods, plan) {
     if (mods & MASK.MOD5_MASK)
         return 0;
-    return mods & (MASK.CONTROL_MASK | MASK.MOD1_MASK |
-        MASK.MOD4_MASK | MASK.SUPER_MASK) ? 1 : 0;
+    if (!plan)
+        return mods & (MASK.CONTROL_MASK | MASK.MOD1_MASK |
+            MASK.MOD4_MASK | MASK.SUPER_MASK) ? 1 : 0;
+    const keys = [];
+    if (mods & MASK.CONTROL_MASK) keys.push('ctrl');
+    if (mods & MASK.MOD1_MASK) keys.push('alt');
+    if (mods & (MASK.MOD4_MASK | MASK.SUPER_MASK)) keys.push('super');
+    if (mods & MASK.SHIFT_MASK) keys.push('shift');
+    return plan.states[keys.join('+')];
 }
 
 function layoutInfo(manager, id) {
@@ -36,8 +78,9 @@ export default class UokStateProbe extends Extension {
             !MASK.MOD5_MASK)
             throw new Error('Unsupported GNOME keyboard manager or reference');
 
+        const plan = readPlan();
         const state = {
-            enabled: true, manager, sources, backend, keymap,
+            plan, enabled: true, manager, sources, backend, keymap,
             tail: Promise.resolve(), nativePending: 0,
             queued: false, last: null, failed: false,
         };
@@ -73,7 +116,7 @@ export default class UokStateProbe extends Extension {
                 if (!description || description.is_locked())
                     return;
                 const [, , mods] = global.get_pointer();
-                const target = wantedGroup(mods);
+                const target = wantedGroup(mods, state.plan);
                 if (state.last === target)
                     return;
                 try {
@@ -90,7 +133,7 @@ export default class UokStateProbe extends Extension {
                     sources.currentSource?.id === PROBE &&
                     manager._current?.id === PROBE &&
                     !manager.isExternal() && state.last !== null &&
-                    state.last !== wantedGroup(global.get_pointer()[2]))
+                    state.last !== wantedGroup(global.get_pointer()[2], state.plan))
                     state.reconcile();
             }).catch(logError);
         };
@@ -104,9 +147,16 @@ export default class UokStateProbe extends Extension {
                 return originalLayouts.call(this, ids);
             originalLayouts.call(this, ids.filter(id => id !== PROBE));
             probe.groupIndex = 0;
-            reference.groupIndex = 1;
-            probe.group = [probe, reference];
-            reference.group = probe.group;
+            const configured = state.plan ? state.plan.groups.map((group, i) => ({
+                id: PROBE + '-shortcut-' + (i + 1),
+                displayName: 'UOK shortcut group ' + (i + 1),
+                shortName: 'uok', layout: group.layout, variant: group.variant,
+            })) : [reference];
+            probe.group = [probe, ...configured];
+            configured.forEach((info, i) => {
+                info.groupIndex = i + 1;
+                info.group = probe.group;
+            });
             this._layoutInfos[PROBE] = probe;
         };
 

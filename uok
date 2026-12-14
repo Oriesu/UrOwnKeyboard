@@ -377,7 +377,9 @@ def cmd_create_state_probe(args):
     if not original:
         raise SystemExit("Configuration does not exist: " + args.profile)
     try:
-        sid = state_probe.prepare(original, PROFILES, XKB_DIR, USER_XKB)
+        options = getattr(args, "shortcuts", None)
+        config = json.loads(Path(options).read_text(encoding="utf-8")) if options else None
+        sid = state_probe.prepare(original, PROFILES, XKB_DIR, USER_XKB, config)
     except (user_xkb.PublicationError, OSError, ValueError, KeyError) as exc:
         raise SystemExit(str(exc))
     print("State probe created, published and registered: " + sid)
@@ -772,6 +774,7 @@ Command-specific help:
     p.set_defaults(func=cmd_create_shortcut_probe)
     p = sub.add_parser("create-state-probe", help="Prepare and register an experimental GNOME state profile")
     p.add_argument("profile", help="Original UOK configuration ID or name")
+    p.add_argument("--shortcuts", help="Manual shortcut configuration JSON")
     p.set_defaults(func=cmd_create_state_probe)
     p = sub.add_parser("publish", help="Publish a profile into user XKB (experimental)")
     p.add_argument("profile", help="Configuration ID or name")
