@@ -1,0 +1,9 @@
+{
+  "uuid": "group-probe@urownkeyboard",
+  "name": "UrOwnKeyboard Group Probe (experimental)",
+  "description": "Isolate the experimental UOK group probe with a hidden US reference. GNOME Shell 50 only.",
+  "shell-version": [
+    "50"
+  ],
+  "version": 1
+}
