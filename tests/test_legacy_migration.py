@@ -55,3 +55,18 @@ class LegacyMigrationTests(unittest.TestCase):
         (self.root / "rules/evdev").write_text("layers_probe = layers_probe")
         with self.assertRaises(ValueError):
             self.plan(self.root, "layers_probe")
+
+    def test_missing_symbols_allows_marked_registry_cleanup(self):
+        self.symbols.unlink()
+        registry, symbols, original, updated = self.plan(self.root, "layers_probe")
+        self.assertEqual(registry, self.registry)
+        self.assertFalse(symbols.exists())
+        self.assertNotIn(b"layers_probe", updated)
+        self.assertIn(b"<name>es</name>", updated)
+        self.assertEqual(self.registry.read_bytes(), original)
+
+    def test_dangling_symbol_symlink_is_not_treated_as_missing(self):
+        self.symbols.unlink()
+        self.symbols.symlink_to(self.root / "missing")
+        with self.assertRaises(ValueError):
+            self.plan(self.root, "layers_probe")

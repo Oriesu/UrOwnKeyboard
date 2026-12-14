@@ -22,9 +22,16 @@ def plan(root, sid):
         raise ValueError("Invalid layout ID")
     registry = root / "rules/evdev.xml"
     symbols = root / "symbols" / sid
-    for p in (registry, symbols):
-        if p.resolve() != p or not p.is_file():
-            raise ValueError(f"Missing or redirected file: {p}")
+    if registry.resolve() != registry or not registry.is_file():
+        raise ValueError(f"Missing or redirected registry: {registry}")
+    if symbols.parent.resolve() != symbols.parent or not symbols.parent.is_dir():
+        raise ValueError(f"Missing or redirected symbols directory: {symbols.parent}")
+    if symbols.is_symlink() or symbols.resolve() != symbols:
+        raise ValueError(f"Redirected symbols: {symbols}")
+    if symbols.exists() and not symbols.is_file():
+        raise ValueError(f"Unexpected symbols resource: {symbols}")
+    # A missing symbols file is a valid partial-cleanup state. The marked
+    # XML block still needs removal; all ownership checks remain in force.
     original = registry.read_bytes()
     text = original.decode("utf-8")
     start = r"<!--\s*UOK layout:\s*" + re.escape(sid) + r"\s*-->"
@@ -104,7 +111,8 @@ def main():
         if os.geteuid() == 0:
             raise ValueError("Run as your desktop user, not root")
         verify_sources(args.id)
-        print(f"Marked legacy registration: {registry}\nUnpackaged symbols: {symbols}", flush=True)
+        status = "Unpackaged symbols" if symbols.exists() else "Symbols already absent"
+        print(f"Marked legacy registration: {registry}\n{status}: {symbols}", flush=True)
         if not args.apply:
             print("Dry run. No changes.")
             return
@@ -117,13 +125,18 @@ def main():
     # not a general-purpose privileged file deletion helper.
     backup = Path(tempfile.mkdtemp(prefix="uok-legacy-", dir="/var/backups"))
     shutil.copy2(registry, backup / "evdev.xml")
-    shutil.copy2(symbols, backup / args.id)
+    had_symbols = symbols.exists()
+    if had_symbols:
+        shutil.copy2(symbols, backup / args.id)
     metadata = registry.stat()
-    if registry.read_bytes() != original or symbols.read_bytes() != (backup / args.id).read_bytes():
+    if (registry.read_bytes() != original or symbols.is_symlink()
+            or symbols.exists() != had_symbols
+            or (had_symbols and symbols.read_bytes() != (backup / args.id).read_bytes())):
         raise ValueError("Files changed during backup; retry")
     replace(registry, updated, metadata)
     try:
-        symbols.unlink()
+        if had_symbols:
+            symbols.unlink()
     except OSError:
         replace(registry, original, metadata)
         raise
