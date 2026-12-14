@@ -31,3 +31,22 @@ orders. Only left Ctrl is in scope. This is not a production backend.
 Rollback: select a normal source, disable the probe extension, remove
 uok_group_probe from native settings if desired, and log out/in if needed.
 The separate source bridge stays enabled. No installer changes.
+
+## Multi-modifier safety gate
+
+Run from the repository root:
+
+```bash
+python3 experiments/gnome-group-probe/check_modifiers.py
+```
+
+This is an isolated libxkbcommon server-state diagnostic, not a live GNOME
+change. It compares relative, absolute and base-only group actions for both
+Ctrl keys, left Alt, both Super keys, press/release order and AltGr priority.
+The tested map uses the original published Dvorak layout, US and Spanish
+(the same shape as the isolated GNOME map with Spanish locale fallback).
+Each failed sequence prints its first mismatch; exit 1 means no strategy
+passed all cases. XKB 1.13.1 restores the saved base group on key release,
+so overlapping group actions may fail even when single-key tests succeed.
+This test does not check XWayland, real application shortcuts, source switching
+or the compositor's asynchronous state. Do not install a failing candidate.
