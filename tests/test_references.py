@@ -55,6 +55,62 @@ class ReferencesTests(unittest.TestCase):
                 self.assertEqual(km.sample("AC06", alt, 1), ("h", ("Alt",)))
                 self.assertEqual(km.sample("AB04", alt, 1), ("b", ("Alt",)))
 
+    @unittest.skipUnless(ctypes.util.find_library("xkbcommon") and
+                         Path("/usr/share/X11/xkb/symbols/us").exists(), "no XKB")
+    def test_shared_numeric_punctuation_and_iso_across_references(self):
+        for ref in ("qwerty", "qwertz", "azerty", "es", "us+dvorak", "ru", "gr"):
+            if ref not in references.catalogue():
+                continue
+            with self.subTest(reference=ref):
+                cfg, drafts = b.project({"version": 2, "reference": ref, "rules": {
+                    "Ctrl+H": "undo", "Ctrl+Shift+H": "redo", "Alt+V": "Alt+B",
+                    "Alt+1": "Alt+minus", "Alt+AC10": "Alt+3", "Super+LSGT": "Super+period",
+                    "Ctrl+AE02": "Ctrl+2", "Ctrl+Shift+AE02": "Ctrl+Shift+2"}})
+                self.assertFalse(drafts)
+                original = 'default xkb_symbols "basic" { include "us(dvorak)" include "level3(ralt_switch)" };'
+                symbols, manifest, _ = compiler.build(original, cfg, False, sid="uok_test")
+                self.assertTrue(symbols.startswith(original))
+                self.assertEqual(len(manifest["groups"]), 2)
+                with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {"XKB_CONFIG_EXTRA_PATH": d}):
+                    root = Path(d)
+                    (root / "types").mkdir()
+                    (root / "symbols").mkdir()
+                    (root / "types/uok_test").write_bytes(compiler.publication_types(cfg, "uok_test"))
+                    (root / "symbols/uok_test").write_text(symbols)
+                    source = (b'xkb_keymap { xkb_keycodes { include "evdev+aliases(qwerty)" }; '
+                              b'xkb_types { include "complete+uok_test(basic)" }; '
+                              b'xkb_compatibility { include "complete" }; '
+                              b'xkb_symbols { include "pc+uok_test+uok_test(uok_shortcuts_1):2+'
+                              b'uok_test(uok_shortcuts_2):3+es:4+inet(evdev)" }; };')
+                    base_source = source.replace(b"+uok_test(basic)", b"").replace(
+                        b"+uok_test(uok_shortcuts_1):2+uok_test(uok_shortcuts_2):3+es:4", b"")
+                    with compiler.xkb.Keymap(source) as km, compiler.xkb.Keymap(base_source) as base:
+                        compiler.verify_shared(km, cfg, manifest)
+                        # Compare unaffected keys AND remapped positions on other
+                        # layers to the real reference, including Caps and Shift.
+                        for state in compiler.xkb.STATES:
+                            shift, lock, ctrl, alt, super_, altgr = state
+                            mask = compiler.model.state_key([m for m, on in zip(
+                                compiler.model.MODIFIERS, (ctrl, alt, super_, shift, altgr)) if on])
+                            group = manifest["states"][mask]
+                            if not group:
+                                for key in compiler.xkb.PHYSICAL:
+                                    self.assertEqual(km.sample(key, state, 0), base.sample(key, state),
+                                                     (ref, mask, key))
+                                continue
+                            overrides = {e["trigger"]["key"] for e in cfg["bindings"]
+                                         if compiler.model.state_key(e["trigger"]["modifiers"]) == mask}
+                            for key in compiler.xkb.PHYSICAL - overrides:
+                                self.assertEqual(km.sample(key, state, group)[0],
+                                                 references.samples(ref, state)[key][0], (ref, mask, key))
+                        ctrl = (False, False, True, False, False, False)
+                        alt = (False, False, False, True, False, False)
+                        self.assertEqual(km.sample("AC06", (False,) * 6, 2)[0], "z")
+                        self.assertEqual(km.sample("AE02", ctrl, 2)[0], "2")
+                        self.assertEqual(km.sample("AE01", alt, 1)[0], "minus")
+                        self.assertEqual(km.sample("AC10", alt, 1)[0], "3")
+                        self.assertEqual(km.sample("AC06", (False,) * 6, 0)[0], "d")
+
     def test_unsupported_is_separate(self):
         data = {"version": 2, "reference": "qwerty",
                 "rules": {"Ctrl+H": "undo", "Ctrl+J": "disabled", "Super+P": "shot-area"}}

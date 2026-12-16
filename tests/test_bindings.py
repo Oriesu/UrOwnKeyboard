@@ -63,3 +63,34 @@ class BindingTests(unittest.TestCase):
         self.data["reference"] = "qwertz"
         self.assertEqual(b.sources(self.data, "undo"), ["Ctrl+Y (auto)"])
         self.assertIsNone(b.automatic(self.data, "Ctrl+Altgr+H"))
+
+
+    def test_full_physical_rows_and_capture(self):
+        service = b.service
+        labels = [key for row in service.ROWS for key in row]
+        self.assertEqual(len(labels), 48)
+        self.assertEqual(len(set(labels)), 48)
+        self.assertEqual(set(service.PHYSICAL.values()), b.manual_shortcuts.xkb.PHYSICAL)
+        self.assertEqual(set(service.HARDWARE.values()), set(labels))
+        for code, label in ((10, "1"), (20, "AE11"), (34, "AD11"),
+                            (47, "AC10"), (49, "TLDE"), (51, "BKSL"),
+                            (59, "AB08"), (94, "LSGT")):
+            self.assertEqual(service.HARDWARE[code], label)
+        for source, target in (("Ctrl+AE01", "Ctrl+minus"), ("Alt+LSGT", "Alt+5"),
+                               ("Super+AB08", "Super+comma"), ("Ctrl+AC10", "Ctrl+ntilde")):
+            b.assign(self.data, source, target)
+        live, drafts = b.project(self.data)
+        self.assertFalse(drafts)
+        self.assertEqual(b.decode(live), self.data)
+        self.assertEqual(b.trigger("Ctrl+AE01"), "Ctrl+1")
+        self.assertEqual(b.steps("Alt+!"), "Alt+exclam")
+        self.assertEqual(b.steps("Ctrl+ñ"), "Ctrl+ntilde")
+
+    def test_automatic_numbers_and_punctuation(self):
+        self.data["reference"] = "azerty"
+        self.assertEqual(b.resolve(self.data, "Ctrl+1"), "Ctrl+ampersand")
+        self.assertEqual(b.resolve(self.data, "Ctrl+Shift+1"), "Ctrl+Shift+1")
+        self.data["reference"] = "qwerty"
+        self.assertEqual(b.resolve(self.data, "Ctrl+AE11"), "Ctrl+minus")
+        self.assertEqual(b.resolve(self.data, "Ctrl+Shift+AE11"), "Ctrl+Shift+underscore")
+        self.assertIsNone(b.automatic(self.data, "Ctrl+Altgr+1"))

@@ -43,13 +43,22 @@ def include(ref):
     return layout + ("(" + variant + ")" if variant else "")
 
 
+def _source(ref):
+    return ('xkb_keymap { xkb_keycodes { include "evdev+aliases(qwerty)" }; '
+            'xkb_types { include "complete" }; xkb_compatibility { include "complete" }; '
+            'xkb_symbols { include "pc+' + include(ref) + '+inet(evdev)" }; };')
+
+
+@lru_cache(maxsize=256)
+def samples(ref, state):
+    """Sample actual XKB symbols and consumed modifiers, including Caps Lock."""
+    from .shortcut_layers import Keymap, PHYSICAL
+    with Keymap(_source(ref).encode()) as km:
+        return {key: km.sample(key, state) for key in PHYSICAL}
+
+
 @lru_cache(maxsize=32)
 def letters(ref, shifted):
-    from .shortcut_layers import Keymap
     from .profile_shortcuts import PHYSICAL
-    source = ('xkb_keymap { xkb_keycodes { include "evdev+aliases(qwerty)" }; '
-              'xkb_types { include "complete" }; xkb_compatibility { include "complete" }; '
-              'xkb_symbols { include "pc+' + include(ref) + '+inet(evdev)" }; };')
-    with Keymap(source.encode()) as km:
-        state = (shifted, False, False, False, False, False)
-        return {key: km.sample(code, state)[0] for key, code in PHYSICAL.items()}
+    values = samples(ref, (shifted, False, False, False, False, False))
+    return {label: values[key][0] for label, key in PHYSICAL.items()}

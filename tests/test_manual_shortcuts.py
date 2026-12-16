@@ -49,7 +49,8 @@ class ManualShortcutsTests(unittest.TestCase):
     def test_group_budget_and_modifier_change_refused(self):
         with self.assertRaises(ValueError):
             manual.plan(config(binding("AC06", ["ctrl"], "z"),
-                               binding("AC06", ["alt"], "x"), reference="azerty"))
+                               binding("AC06", ["alt"], "x"),
+                               binding("AC06", ["super"], "y"), reference="original"))
         with self.assertRaises(ValueError):
             manual.plan(config(binding("AC06", ["ctrl"], "z", ["alt"])))
 

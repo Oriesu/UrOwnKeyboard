@@ -81,13 +81,20 @@ def chord(value, physical=True, first=True):
     mods = model.modifiers([m.strip().lower() for m in parts[:-1]])
     if first and not mods:
         raise ValueError("Incluye un modificador en la primera pulsación")
-    key = parts[-1].strip().upper()
+    raw = parts[-1].strip()
+    key = raw.upper()
     if physical:
         key = LABELS.get(key, key)
-    if not re.fullmatch("[A-Z0-9]", key) and not (physical and key in manual_shortcuts.xkb.PHYSICAL):
-        key = next((name for name in SPECIAL if name.upper() == key), None)
-        if not key:
-            raise ValueError("Tecla desconocida")
+        if key not in service.PHYSICAL:
+            key = next((name for name in SPECIAL if name.upper() == key), None)
+    else:
+        special = next((name for name in SPECIAL if name.upper() == key), None)
+        if special:
+            key = special
+        else:
+            key = display_target(manual_shortcuts.target_key(raw))
+    if not key:
+        raise ValueError("Tecla desconocida")
     return "+".join([m.title() for m in mods] + [key])
 
 
@@ -187,22 +194,32 @@ def save(profile, data, directory):
     return service.save(profile, live, directory, drafts=drafts)
 
 
+def display_target(symbol):
+    # Keep historical ASCII letter labels, but do not uppercase keysym names.
+    return symbol.upper() if re.fullmatch(r"[a-z]", symbol) else symbol
+
+
 def automatic(data, key):
     ref = data["reference"]
     parts = key.split("+")
     if (ref == "original" or "," in key or "Altgr" in parts or
             not {"Ctrl", "Alt", "Super"}.intersection(parts)):
         return None
-    letter = parts[-1]
-    if letter not in service.PHYSICAL:
+    label = parts[-1]
+    if label not in service.PHYSICAL:
         return None
-    if ref != "qwerty":
-        try:
-            symbol = model.references.letters(ref, "Shift" in parts)[letter]
-        except (OSError, ValueError):
-            return None
-        letter = symbol.upper() if len(symbol) == 1 else symbol
-    return "+".join(parts[:-1] + [letter])
+    try:
+        symbol = model.references.letters(ref, "Shift" in parts)[label]
+    except (OSError, ValueError):
+        return None
+    if symbol == "NoSymbol":
+        return None
+    # Logical targets express alphabetic case via Shift, not via a second name.
+    try:
+        symbol = manual_shortcuts.target_key(symbol)
+    except ValueError:
+        pass  # Dead keys etc. are valid automatic native reference symbols.
+    return "+".join(parts[:-1] + [display_target(symbol)])
 
 
 def describe(value):

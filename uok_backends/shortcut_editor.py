@@ -101,7 +101,7 @@ class ShortcutPanel(Gtk.Box):
         self.mods[0].set_active(True)
         keyboard.add(row(*self.mods))
         self.keys = {}
-        for letters in ("QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"):
+        for letters in b.service.ROWS:
             line = Gtk.Box(spacing=4, homogeneous=True)
             for letter in letters:
                 key = button(letter, lambda k=letter: self.choose(self.physical(k)))
@@ -110,7 +110,7 @@ class ShortcutPanel(Gtk.Box):
             keyboard.add(line)
         for mod in self.mods:
             mod.connect("toggled", self.refresh)
-        keyboard.add(Gtk.Label(label="Posición física QWERTY arriba · salida prevista debajo · * personalizada"))
+        keyboard.add(Gtk.Label(label="Posición física arriba · salida prevista debajo · * personalizada"))
         scroll.add(keyboard)
         self.notebook.append_page(scroll, Gtk.Label(label="Teclado físico"))
         tools = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=8)
@@ -287,8 +287,9 @@ class ShortcutPanel(Gtk.Box):
             val = self.data["rules"].get(src) or b.automatic(self.data, src)
             label = (val.split("+")[-1] if val and "+" in val and "," not in val else "…" if val else "·")
             if len(label) > 4:
-                label = "…"
-            key.set_label(letter + "\n" + label + ("*" if src in self.data["rules"] else ""))
+                # Keep the complete keysym in the tooltip.
+                label = b.manual_shortcuts.target_character(label) or "…"
+            key.set_label(b.service.DISPLAY.get(letter, letter) + "\n" + label + ("*" if src in self.data["rules"] else ""))
             key.set_tooltip_text(src + " → " + b.describe(val or "Original"))
         for name, (category, label, combo_key) in b.CATALOG.items():
             if self.category.get_active_text() not in ("Todas", category):
@@ -388,10 +389,7 @@ class ShortcutPanel(Gtk.Box):
                 return True
             key = Gdk.keyval_name(event.keyval) or ""
             if not output:
-                for start, chars in ((10,"1234567890"), (24,"QWERTYUIOP"), (38,"ASDFGHJKL"), (52,"ZXCVBNM")):
-                    if start <= event.hardware_keycode < start + len(chars):
-                        key = chars[event.hardware_keycode-start]
-                        break
+                key = b.service.HARDWARE.get(event.hardware_keycode, key)
             mask = Gdk.ModifierType
             mods = [name for name, bit in (("Ctrl",mask.CONTROL_MASK), ("Alt",mask.MOD1_MASK),
                     ("Super",mask.SUPER_MASK | mask.MOD4_MASK), ("Shift",mask.SHIFT_MASK),

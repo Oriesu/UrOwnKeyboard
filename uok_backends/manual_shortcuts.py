@@ -3,6 +3,9 @@
 This is not a general shortcut executor. Unsupported actions fail closed.
 """
 import re
+import ctypes as C
+import ctypes.util
+from functools import lru_cache
 import hashlib
 import json
 import subprocess
@@ -16,6 +19,76 @@ NATIVE = {"qwerty": ("us", "altgr-intl"), "qwertz": ("de", ""), "azerty": ("fr",
 PRIMARY = {"ctrl", "alt", "super"}
 
 
+@lru_cache(maxsize=1)
+def _keysym_library():
+    name = ctypes.util.find_library("xkbcommon")
+    if not name:
+        raise ValueError("libxkbcommon is required")
+    lib = C.CDLL(name)
+    for symbol, args, restype in (
+        ("xkb_keysym_from_name", [C.c_char_p, C.c_int], C.c_uint),
+        ("xkb_keysym_get_name", [C.c_uint, C.c_char_p, C.c_size_t], C.c_int),
+        ("xkb_keysym_to_utf32", [C.c_uint], C.c_uint),
+        ("xkb_utf32_to_keysym", [C.c_uint], C.c_uint),
+        ("xkb_keysym_to_lower", [C.c_uint], C.c_uint),
+        ("xkb_keysym_to_upper", [C.c_uint], C.c_uint),
+    ):
+        fn = getattr(lib, symbol)
+        fn.argtypes, fn.restype = args, restype
+    return lib
+
+
+def target_character(symbol):
+    lib = _keysym_library()
+    sym = lib.xkb_keysym_from_name(symbol.encode(), 0)
+    value = lib.xkb_keysym_to_utf32(sym)
+    return chr(value) if value and chr(value).isprintable() else None
+
+
+@lru_cache(maxsize=512)
+def target_pair(value):
+    """Printable logical keysym; case pairs retain conventional XKB levels.
+
+    A nonalphabetic destination is explicit (e.g. Shift+1 is not "!").
+    Use the keysym exclam when that is the intended destination.
+    """
+    lib = _keysym_library()
+    if len(value) == 1:
+        sym = lib.xkb_utf32_to_keysym(ord(value))
+    elif model.SYMBOL.fullmatch(value):
+        sym = lib.xkb_keysym_from_name(value.encode(), 0)
+    else:
+        sym = 0
+    code = lib.xkb_keysym_to_utf32(sym)
+    if not code or not chr(code).isprintable() or chr(code).isspace():
+        raise ValueError("El destino debe ser una letra, número o signo XKB imprimible")
+    def name(keysym):
+        buf = C.create_string_buffer(128)
+        if lib.xkb_keysym_get_name(keysym, buf, len(buf)) <= 0:
+            raise ValueError("Unknown keysym")
+        return buf.value.decode()
+    return name(lib.xkb_keysym_to_lower(sym)), name(lib.xkb_keysym_to_upper(sym))
+
+
+def target_key(value):
+    return target_pair(value)[0]
+
+
+def target_symbol(value, shift, lock=False):
+    low, high = target_pair(value)
+    return high if shift != lock else low
+
+
+def target_sample(value, state):
+    shift, lock, *_ = state
+    low, high = target_pair(value)
+    preserved = tuple(m for m, on in zip(xkb.MODS[2:5], state[2:5]) if on)
+    # ALPHABETIC consumes Lock; TWO_LEVEL does not.
+    if low == high and lock:
+        preserved = ("Lock",) + preserved
+    return target_symbol(value, shift, lock), preserved
+
+
 def plan(data):
     config = model.normalize(data)
     bindings = {}
@@ -24,11 +97,10 @@ def plan(data):
         mods = trigger["modifiers"]
         if (action["type"] != "remap" or action["modifiers"] != mods
                 or not PRIMARY.intersection(mods) or "altgr" in mods
-                or trigger["key"] not in xkb.PHYSICAL
-                or not re.fullmatch(r"[a-zA-Z]", action["key"])):
-            raise ValueError("State backend currently supports letter remaps with unchanged Ctrl/Alt/Super modifiers, optional Shift, and no AltGr")
-        # A group exposes the target letter at its ordinary and Shift levels.
-        bindings.setdefault(tuple(mods), {})[trigger["key"]] = action["key"].lower()
+                or trigger["key"] not in xkb.PHYSICAL):
+            raise ValueError("State backend currently supports printable remaps with unchanged Ctrl/Alt/Super modifiers, optional Shift, and no AltGr")
+        # A group exposes the target symbol at its ordinary and Shift levels.
+        bindings.setdefault(tuple(mods), {})[trigger["key"]] = target_key(action["key"])
     groups, state_map = [], {}
     for mods in model.states():
         key = model.state_key(mods)
@@ -49,8 +121,8 @@ def plan(data):
         # Keep a conventional alphabetic group for Ctrl shortcuts. Some
         # clients look up the key again with Control removed. The other
         # states share a conditional variant of the reference.
-        if ref != "qwerty" or any(k not in LETTERS for row in bindings.values() for k in row):
-            raise ValueError("Más de dos grupos. El grupo compartido requiere letras de la referencia QWERTY.")
+        if ref == "original":
+            raise ValueError("Más de dos grupos: selecciona una referencia XKB externa para compartir grupos.")
         preferred = bindings.get(("ctrl",)) or bindings.get(("ctrl", "shift"))
         if preferred:
             keys = sorted({k for row in bindings.values() if row != preferred for k in row})
@@ -68,11 +140,6 @@ def plan(data):
     return config, groups, state_map
 
 
-LETTERS = {f"{row}{i:02}": letter for row, letters in (
-    ("AD", "qwertyuiop"), ("AC", "asdfghjkl"), ("AB", "zxcvbnm"))
-    for i, letter in enumerate(letters, 1)}
-
-
 def shared_keys(groups):
     return [key for _, pairs in groups for key, letter in pairs if letter is None]
 
@@ -85,7 +152,7 @@ def shared_rules(ids):
 
 def conditional(config, keys, sid):
     overrides = {(tuple(e["trigger"]["modifiers"]), e["trigger"]["key"]):
-                 e["action"]["key"].lower() for e in config["bindings"]}
+                 target_key(e["action"]["key"]) for e in config["bindings"]}
     declarations = {}
     types = ['default partial xkb_types "basic" {']
     for key in keys:
@@ -93,9 +160,12 @@ def conditional(config, keys, sid):
         for state in xkb.STATES:
             shift, lock, ctrl, alt, super_, altgr = state
             mods = tuple(m for m, on in zip(model.MODIFIERS, (ctrl, alt, super_, shift, altgr)) if on)
-            letter = overrides.get((mods, key), LETTERS[key])
-            preserved = tuple(m for m, on in zip(xkb.MODS[2:5], state[2:5]) if on)
-            table[state] = (letter.upper() if shift != lock else letter, preserved)
+            target = overrides.get((mods, key))
+            if target is not None:
+                table[state] = target_sample(target, state)
+            else:
+                table[state] = model.references.samples(config["reference"], state[:-1] + (False,))[key]
+
         declarations[key], definition = xkb.emit_key(
             key, table, real_mods=True, prefix="UOK_SC_" + hashlib.sha256(sid.encode()).hexdigest()[:16] + "_")
         types.append(definition)
@@ -140,8 +210,10 @@ def build(original, data, verify=True, *, sid=SID, variant_prefix="uok_shortcuts
                 if letter is None:
                     lines.append("    " + declarations[key])
                     continue
-                lines.append(f'    replace key <{key}> {{ type[Group1] = "ALPHABETIC", '
-                             f'symbols[Group1] = [ {letter}, {letter.upper()} ] }};')
+                low, high = target_pair(letter)
+                kind = "ALPHABETIC" if low != high else "TWO_LEVEL"
+                lines.append(f'    replace key <{key}> {{ type[Group1] = "{kind}", '
+                             f'symbols[Group1] = [ {low}, {high} ] }};')
             lines.append("};")
             compiled += "\n".join(lines) + "\n"
         descriptions.append({"layout": layout, "variant": variant})
@@ -183,9 +255,7 @@ def verify_map(symbols, config, manifest, *, sid=SID, live=False):
                 state = ("shift" in mods, False, "ctrl" in mods, "alt" in mods,
                          "super" in mods, False)
                 symbol, preserved = km.sample(trigger["key"], state, group)
-                expected = entry["action"]["key"].lower()
-                if "shift" in mods:
-                    expected = expected.upper()
+                expected = target_symbol(entry["action"]["key"], "shift" in mods)
                 required = {name for mod, name in (("ctrl", "Control"), ("alt", "Alt"),
                                                     ("super", "Super")) if mod in mods}
                 if symbol != expected or not required.issubset(preserved):
@@ -194,7 +264,7 @@ def verify_map(symbols, config, manifest, *, sid=SID, live=False):
 
 def verify_shared(km, config, manifest):
     expected = {(model.state_key(e["trigger"]["modifiers"]), e["trigger"]["key"]):
-                e["action"]["key"].lower() for e in config["bindings"]}
+                target_key(e["action"]["key"]) for e in config["bindings"]}
     keys = {k for _, k in expected}
     preferred = "ctrl" if any(mask == "ctrl" for mask, _ in expected) else "ctrl+shift"
     for (mask, key), letter in expected.items():
@@ -202,8 +272,8 @@ def verify_shared(km, config, manifest):
             group = manifest["states"][mask]
             for shift in (False, True):
                 plain = (shift, False, False, False, False, False)
-                if km.sample(key, plain, group)[0] != (letter.upper() if shift else letter):
-                    raise ValueError(f"{mask} {key}: el atajo pierde su letra al retirar Ctrl")
+                if km.sample(key, plain, group)[0] != target_symbol(letter, shift):
+                    raise ValueError(f"{mask} {key}: el atajo pierde su símbolo al retirar Ctrl")
     for state in xkb.STATES:
         shift, lock, ctrl, alt, super_, altgr = state
         mask = model.state_key([m for m, on in zip(
@@ -214,10 +284,10 @@ def verify_shared(km, config, manifest):
                 raise ValueError("El grupo compartido afecta a la escritura o AltGr")
             continue
         for key in keys:
-            letter = expected.get((mask, key), LETTERS[key])
-            symbol = letter.upper() if shift != lock else letter
-            preserved = tuple(m for m, on in zip(xkb.MODS[2:5], state[2:5]) if on)
-            if km.sample(key, state, group) != (symbol, preserved):
+            target = expected.get((mask, key))
+            sample = (target_sample(target, state) if target is not None else
+                      model.references.samples(config["reference"], state)[key])
+            if km.sample(key, state, group) != sample:
                 raise ValueError(f"{mask} {key}: el grupo compartido altera el símbolo o los modificadores")
 
 
@@ -228,11 +298,11 @@ PLAN_HEADER = "// UOK shortcut plan v1 "
 
 def plan_token(original, config, sid):
     encoded = json.dumps(model.normalize(config), sort_keys=True, separators=(",", ":"))
-    # Invalidate the previous conditional-only variants even when the user
-    # has not edited their bindings. Leave all unaffected tokens intact.
+    # Shared types now sample the real reference. Refresh their variant
+    # names, leaving unaffected (non-shared) tokens intact.
     _, groups, _ = plan(config)
-    if shared_keys(groups[:1]):
-        encoded = "ctrl-base-v2:" + encoded
+    if shared_keys(groups):
+        encoded = "reference-levels-v3:" + encoded
     return hashlib.sha256((sid + "\0" + encoded + "\0" + original).encode("utf-8")).hexdigest()
 
 

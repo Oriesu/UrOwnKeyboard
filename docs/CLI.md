@@ -120,7 +120,10 @@ uok activate dvorak_esprog
 
 - Las **teclas físicas** de entrada corresponden a la posición convencional
   QWERTY (por ejemplo, H es la sexta letra de la fila central); la salida es
-  una tecla lógica. También se aceptan códigos físicos XKB por compatibilidad.
+  una tecla lógica. Se admiten las 48 posiciones alfanuméricas ISO, incluidas
+  cifras y puntuación. Usa 1–0 para la fila numérica, o identificadores XKB
+  como AE01, AC10, BKSL y LSGT. Para destinos de puntuación usa nombres XKB
+  como minus, underscore, comma, plus o period.
 - `--with-shift` añade o quita ambas combinaciones de una sola vez.
 - Referencias: `original`, `qwerty`, `qwertz`, `azerty` y distribuciones instaladas del catálogo XKB. Consulta `uok shortcuts references`.
 - El perfil conserva sus símbolos originales y las configuraciones keyd
@@ -147,8 +150,11 @@ fuentes. Los cambios incompatibles se rechazan antes de escribir los
 archivos. Si GNOME no confirma una publicación actualizada, UOK informa
 que se ha guardado, pero que la sesión necesita reiniciarse.
 
-Limitaciones actuales: remapeos de teclas físicas alfabéticas a letras
-lógicas con los mismos modificadores Ctrl/Alt/Super y Shift opcional;
+Limitaciones actuales: remapeos de las 48 posiciones físicas a letras,
+cifras o signos imprimibles, con los mismos modificadores Ctrl/Alt/Super
+y Shift opcional. En un remapeo manual, las letras conservan su pareja de
+mayúsculas/minúsculas; un destino no alfabético identifica un símbolo
+exacto (por ejemplo, Ctrl+Shift+1 y Ctrl+Shift+exclam son distintos).
 AltGr siempre mantiene los símbolos originales. Máximo dos grupos
 auxiliares distintos además del perfil y la reserva de GNOME. Las
 acciones de escritorio, ejecutar comandos, desactivar atajos individuales
@@ -180,7 +186,8 @@ Sobre una fuente del sistema, «Crear copia UOK» guarda una configuración
 nueva con el nombre indicado arriba. La distribución del sistema queda intacta.
 La CLI admite también `uok import --name N --xkb archivo --shortcuts atajos.json`.
 También puedes abrirla directamente con `uok shortcuts edit ID`. El teclado
-muestra posiciones físicas QWERTY. Selecciona la entrada, elige una acción
+muestra las 48 posiciones físicas ISO, con etiquetas QWERTY orientativas.
+Selecciona la entrada, elige una acción
 o escribe una salida y aplica el cambio al borrador. Puedes preparar varias
 filas antes de guardar el perfil. En «Opciones» puedes importar, exportar o simular.
 
@@ -220,14 +227,19 @@ Las variantes disponibles dependen del catálogo XKB del equipo.
 «Desvincular» retira sus reglas manuales y deja actuar a la referencia.
 «Bloquear» es una prueba local y no impide que una aplicación reciba el atajo.
 Las acciones de escritorio sin soporte global solo se pueden simular.
-Cuando los remapeos de letras con referencia QWERTY superan los dos grupos
+Cuando los remapeos con una referencia XKB externa superan los dos grupos
 auxiliares, UOK da prioridad a Ctrl para que las aplicaciones que consultan
 la letra sin modificadores reciban el destino del atajo. El resto de los
-remapeos comparte grupo con la referencia. Por ejemplo, Ctrl+H → Ctrl+Z y Alt+V → Alt+B conservan Ctrl+V y
+remapeos comparte grupo con la referencia: sus símbolos automáticos se
+obtienen de XKB, incluidos Mayús y Bloq Mayús. Por ejemplo, Ctrl+H → Ctrl+Z y Alt+V → Alt+B conservan Ctrl+V y
 Alt+H. La combinación con Mayús se asigna por separado o con --with-shift.
 
 Esta opción requiere soporte de evdev.post (libxkbcommon y xkbcli 1.13 o
 posteriores). Se comprueban símbolos y modificadores antes de guardar y
 al publicar. UOK conserva las reglas ajenas y rechaza la publicación si
-entran en conflicto. Con otras referencias o teclas sigue vigente el
-límite de dos grupos auxiliares.
+entran en conflicto. No se crean más de dos grupos auxiliares. Con la
+referencia «Original» se mantiene el límite previo de dos mapas diferentes
+de excepciones; el grupo compartido requiere una referencia externa.
+Las variantes que no se puedan representar o verificar se rechazan.
+Después de actualizar desde una versión anterior, vuelve a publicar los
+perfiles con grupos compartidos para regenerar sus variantes y tipos.
