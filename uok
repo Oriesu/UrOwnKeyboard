@@ -798,6 +798,8 @@ Command-specific help:
   uok delete -h
 """,formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
+    from uok_backends import update
+    update.register(sub)
     p = sub.add_parser("list", help="List imported configurations")
     p.set_defaults(func=cmd_list)
     p = sub.add_parser("import", help="Import a configuration")

@@ -154,3 +154,20 @@ auxiliares distintos además del perfil y la reserva de GNOME. Las
 acciones de escritorio, ejecutar comandos, desactivar atajos individuales
 y cambiar los modificadores de salida aún no tienen un backend operativo.
 No se promete compatibilidad con otros entornos ni con GNOME 45–49.
+
+## Actualizaciones de usuario
+
+Ejecuta `uok update` sin sudo desde cualquier carpeta. La primera vez usa
+`uok update --repo ~/Development/UrOwnKeyboard` si necesitas indicar la ruta.
+Se recuerda la ruta tras una instalación correcta. Usa `uok update --check`
+para consultar Git y la versión del puente sin instalar ni cambiar de rama.
+
+Esta versión sigue la rama feat/user-xkb-backend del repositorio oficial.
+Exige un árbol limpio y avance rápido. Verifica los archivos instalados,
+retira módulos obsoletos registrados sin modificaciones y elimina las dos
+extensiones de prueba solo si GNOME confirma que están deshabilitadas y sus
+archivos coinciden con el repositorio. Conserva los perfiles de prueba.
+No actualiza dependencias, servicios ni helpers del sistema. Si falla la
+instalación de archivos se intenta restaurar la copia instalada. El repositorio
+puede quedar actualizado y puedes repetir el comando. Reinicia la sesión
+si GNOME sigue usando una versión anterior.
