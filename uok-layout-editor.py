@@ -931,6 +931,7 @@ class UokLayoutEditor(Gtk.Window):
     def __init__(self):
         super().__init__(title="UrOwnKeyboard - Editor visual")
         self.set_default_size(1180, 620)
+        self.maximize()  # Start maximized, but keep normal window controls.
         self.connect("destroy", Gtk.main_quit)
         text = current_symbols_text()
         self.base_symbols = parse_key_symbols(text)
