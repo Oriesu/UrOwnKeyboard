@@ -141,6 +141,69 @@ class HardwareGeometryTests(unittest.TestCase):
         self.assertFalse(k.has_numeric_keypad(None))
         self.assertEqual(len(k.function_row(None)), 12)
 
+    def test_virtual_input_does_not_inflate_physical_function_inventory(self):
+        import struct
+        bits = struct.calcsize("L") * 8
+        def bitmap(numbers):
+            words = [sum(1 << (x % bits) for x in numbers if x // bits == i)
+                     for i in range(max(numbers) // bits + 1)]
+            return " ".join(f"{word:x}" for word in reversed(words))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            input_root = root / "class/input"
+            input_root.mkdir(parents=True)
+            for name, keys in [("platform", {28, 30, 44, 57, 59}),
+                               ("virtual", {28, 30, 44, 57, 59, 183, 194})]:
+                device = root / "devices" / name / "input/input0"
+                (device / "capabilities").mkdir(parents=True)
+                (device / "capabilities/key").write_text(bitmap(keys))
+                event = input_root / ("event0" if name == "platform" else "event1")
+                event.mkdir()
+                (event / "device").symlink_to(device, target_is_directory=True)
+            with patch.object(k, "evdev_keycodes", return_value={67: "FK01", 191: "FK13", 202: "FK24"}):
+                self.assertEqual(k.hardware_positions(input_root), {"FK01"})
+                (input_root / "event0/device").unlink()
+                self.assertIsNone(k.hardware_positions(input_root))
+
+    def test_secondary_keyboard_interfaces_are_associated_by_physical_path(self):
+        import struct
+        bits = struct.calcsize("L") * 8
+        def bitmap(numbers):
+            words = [sum(1 << (x % bits) for x in numbers if x // bits == i)
+                     for i in range(max(numbers) // bits + 1)]
+            return " ".join(f"{word:x}" for word in reversed(words))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for number, phys, keys in [(0, "usb-1/keyboard/input0", {28, 30, 44, 57, 59}),
+                                       (1, "usb-1/keyboard/input1", {171}),
+                                       (2, "usb-2/mouse/input0", {172})]:
+                device = root / f"event{number}/device"
+                (device / "capabilities").mkdir(parents=True)
+                (device / "phys").write_text(phys)
+                (device / "capabilities/key").write_text(bitmap(keys))
+            with patch.object(k, "evdev_keycodes", return_value={67: "FK01", 179: "I179", 180: "I180"}):
+                self.assertEqual(k.hardware_positions(root), {"FK01", "I179"})
+
+    def test_function_and_media_positions_are_not_inferred_from_symbols(self):
+        mapping = {"FK01": ["F1"] * 4 + ["XF86Switch_VT_1"],
+                   "FK13": ["XF86Tools"], "FK19": ["NoSymbol"],
+                   "I179": ["XF86Tools"], "I180": ["XF86Launch7"],
+                   "AC01": ["XF86Tools"]}
+        hardware = {"FK01", "FK13", "FK19", "I179", "AC01"}
+        self.assertEqual([item[0] for item in k.function_row(hardware, symbols=mapping)],
+                         ["FK01", "FK13", "FK19", "I179"])
+        self.assertEqual(k.function_key_legend("FK01", mapping["FK01"]), "F1")
+        self.assertEqual(k.function_key_legend("FK13", mapping["FK13"]), "FK13\nTools")
+        self.assertEqual(k.function_key_legend("FK19", mapping["FK19"]), "FK19\n—")
+        self.assertEqual(k.function_key_legend("I179", mapping["I179"]), "I179\nTools")
+        self.assertEqual(k.function_key_legend("FK01", mapping["FK01"],
+                                                 output="XF86Switch_VT_1"), "F1\nVT 1")
+        self.assertIn("Sin símbolo asignado", k.function_key_tooltip("FK19", (), advertised=hardware))
+        self.assertIn("no verificadas", k.function_key_tooltip("FK13", mapping["FK13"], advertised=hardware))
+        self.assertIn("capturada", k.function_key_tooltip("FK13", mapping["FK13"], captured=True))
+        self.assertIn("Hardware desconocido", k.function_key_tooltip("FK01", mapping["FK01"]))
+        self.assertNotIn("I179", {row[0] for row in k.function_row(None, symbols=mapping)})
+
     def test_keypad_geometry_no_overlap(self):
         cells = set()
         for code, label, col, row, width, height in k.KEYPAD:

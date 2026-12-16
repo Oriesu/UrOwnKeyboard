@@ -47,6 +47,24 @@ class GtkGeometryTests(unittest.TestCase):
         finally:
             window.destroy()
 
+    def test_function_label_and_hardware_evidence(self):
+        from uok_backends import shortcut_editor
+        hardware = {"FK01", "FK13", "FK19", "I179"}
+        symbols = {"FK01": ["F1"] * 4, "FK13": ["XF86Tools"], "I179": ["XF86Tools"]}
+        window = Gtk.Window()
+        panel = shortcut_editor.ShortcutPanel(window, positions={"AC01"},
+            functions=physical_keys.function_row(hardware, symbols=symbols),
+            keypad=False, original_symbols=symbols, hardware=hardware)
+        window.add(panel)
+        try:
+            self.assertEqual(panel.keys["F1"].get_label(), "F1")
+            self.assertEqual(panel.keys["F13"].get_label(), "FK13\nTools")
+            self.assertEqual(panel.keys["F19"].get_label(), "FK19\n—")
+            self.assertIn("no verificadas", panel.keys["F13"].get_tooltip_text())
+            self.assertNotIn("I179", panel.keys)  # displayed, but not a supported remap trigger
+        finally:
+            window.destroy()
+
     def test_zoom_keeps_two_labels_and_independent_geometry(self):
         from uok_backends import shortcut_editor
         window = Gtk.Window()

@@ -1,11 +1,12 @@
 """Profile shortcut editor shared by the GTK application and CLI."""
 import json
+import subprocess
 import time
 from pathlib import Path
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk
-from . import bindings as b, profile_store, user_xkb, physical_keys, keyboard_zoom, keyboard_view
+from . import bindings as b, profile_store, user_xkb, physical_keys, keyboard_zoom, keyboard_view, layout_preview
 
 
 def button(label, fn):
@@ -46,7 +47,8 @@ def message(parent, text, ask=False, accept="Restablecer"):
 class ShortcutPanel(Gtk.Box):
     """One working copy per selected layout. Persist only on explicit save."""
     def __init__(self, parent, profile=None, name="", create=None, positions=None,
-                 functions=None, keypad=None, original_symbols=None, geometry=None):
+                 functions=None, keypad=None, original_symbols=None, geometry=None,
+                 original_keymap=None, hardware=None, captured=()):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=8)
         self.window = parent
         self.profile = profile
@@ -108,11 +110,23 @@ class ShortcutPanel(Gtk.Box):
         self.zoom.bind(scroll)
         frame, self.key_grid = keyboard_view.new_frame()
         self.keys = {}
-        advertised = physical_keys.hardware_positions() if functions is None or keypad is None else None
-        self.original_symbols = original_symbols or {}
-        self.set_positions(physical_keys.visible_positions({}, {}, advertised) if positions is None else positions,
-                           refresh=False, functions=physical_keys.function_row(advertised) if functions is None else functions,
-                           keypad=physical_keys.has_numeric_keypad(advertised) if keypad is None else keypad,
+        self.hardware_keys = physical_keys.hardware_positions() if functions is None or keypad is None else hardware
+        self.captured = set(captured)
+        if profile and original_keymap is None and original_symbols is None:
+            try:
+                original_keymap = layout_preview.compile_profile(profile)
+            except (OSError, ValueError, user_xkb.PublicationError, subprocess.TimeoutExpired):
+                original_keymap = None
+        self.original_keymap = original_keymap
+        self.original_symbols = (layout_preview.parse_symbols(original_keymap)
+                                 if original_symbols is None else original_symbols)
+        self.set_positions(physical_keys.visible_positions(
+                               physical_keys.parse_keycodes(original_keymap), self.original_symbols, self.hardware_keys)
+                           if positions is None else positions,
+                           refresh=False, functions=physical_keys.function_row(
+                               self.hardware_keys, self.captured, symbols=self.original_symbols)
+                           if functions is None else functions,
+                           keypad=physical_keys.has_numeric_keypad(self.hardware_keys) if keypad is None else keypad,
                            geometry=geometry)
         for mod in self.mods:
             mod.connect("toggled", self.refresh)
@@ -134,7 +148,7 @@ class ShortcutPanel(Gtk.Box):
         self.refresh_keys(b.split_rules(self.data)[1])
 
     def set_positions(self, positions, refresh=True, *, functions=None, keypad=None,
-                      original_symbols=None, geometry=None):
+                      original_symbols=None, geometry=None, captured=None):
         self.positions = frozenset(positions)
         self.geometry = geometry or physical_keys.row_geometry("auto", self.positions)
         if functions is not None:
@@ -143,6 +157,9 @@ class ShortcutPanel(Gtk.Box):
             self.keypad = keypad
         if original_symbols is not None:
             self.original_symbols = original_symbols
+        if captured is not None:
+            self.captured = set(captured)
+        self.function_codes = {item[0] for item in self.functions}
         for child in self.key_grid.get_children():
             child.destroy()
         self.keys.clear()
@@ -154,6 +171,11 @@ class ShortcutPanel(Gtk.Box):
                 key = button(alias, lambda k=alias: self.choose(self.physical(k)))
                 self.keys[alias] = key
                 self.key_names[alias] = name
+                return key
+            if name in self.function_codes:
+                key = Gtk.Button(label=physical_keys.function_key_legend(name, self.original_symbols.get(name, ())))
+                key.set_tooltip_text(self.function_tooltip(name) + "\nPosición no configurable como atajo")
+                key.set_sensitive(False)
                 return key
             # Modifier keys occupy their real positions but are layer selectors,
             # not standalone shortcut triggers.
@@ -378,25 +400,48 @@ class ShortcutPanel(Gtk.Box):
         self.rules.show_all()
         self.actions.show_all()
 
+    def function_tooltip(self, name):
+        return physical_keys.function_key_tooltip(
+            name, self.original_symbols.get(name, ()), advertised=self.hardware_keys,
+            captured=name in self.captured)
+
     def refresh_keys(self, drafts):
+        mods = self.selected_modifiers()
+        function_outputs = layout_preview.function_outputs(
+            self.original_keymap, self.function_codes, mods)
         for letter, key in self.keys.items():
             src = self.physical(letter)
             key.set_sensitive("+" in src)
             val = self.data["rules"].get(src) or b.automatic(self.data, src)
             name = self.key_names[letter]
-            original = b.original_level(self.original_symbols.get(name, ()), self.selected_modifiers())
+            symbols = self.original_symbols.get(name, ())
+            original = b.original_level(symbols, mods)
             def compact(symbol):
                 if not symbol:
                     return "—"
                 return b.manual_shortcuts.target_character(symbol) or (symbol if len(symbol) <= 5 else "…")
-            label = (compact(val.split("+")[-1]) if val and "+" in val and "," not in val
-                     else "…" if val else compact(original))
             suffix = "*" if src in self.data["rules"] else ""
             if src in drafts:
                 suffix += "†"
-            key.set_label(physical_keys.shortcut_display(name) + "\n" + label + suffix)
+            if name in self.function_codes:
+                resolved = function_outputs.get(name)
+                output = (val.split("+")[-1] if val and "+" in val and "," not in val
+                          else "…" if val else resolved)
+                legend = physical_keys.function_key_legend(name, symbols, output=output)
+                # Keep the second line for a customized assignment even when
+                # its target matches the nominal F-number.
+                if suffix and "\n" not in legend:
+                    legend += "\n" + physical_keys.shortcut_display(name)
+                key.set_label(legend + suffix)
+                tooltip = self.function_tooltip(name) + "\nSalida XKB de la capa: " + (
+                    "Sin símbolo" if resolved == "NoSymbol" else resolved or "No verificada")
+            else:
+                label = (compact(val.split("+")[-1]) if val and "+" in val and "," not in val
+                         else "…" if val else compact(original))
+                key.set_label(physical_keys.shortcut_display(name) + "\n" + label + suffix)
+                tooltip = "Nivel XKB original (nominal): " + (original or "no disponible")
             key.set_tooltip_text(src + " → " + b.describe(val or "Original")
-                                 + "\nNivel XKB original (nominal): " + (original or "no disponible")
+                                 + "\n" + tooltip
                                  + ("\n* personalizada" if suffix else "")
                                  + ("\nSolo simulación local" if src in drafts else ""))
 

@@ -24,6 +24,37 @@ class LayoutPreviewTests(unittest.TestCase):
             self.assertEqual(path.read_text(), text)
             self.assertIn("ntilde", layout_preview.compile_layout("es"))
 
+    def test_symbols_ignore_other_groups_and_actions_and_keep_extra_levels(self):
+        text = """
+        key <FK01> { type="CTRL+ALT", symbols[Group1]=[F1,F1,F1,F1,XF86Switch_VT_1],
+            actions[Group1]=[NoAction(), NoAction()], symbols[Group2]=[F9] };
+        key <FK13> { [ XF86Tools ] };
+        key <FK19> { [ NoSymbol ] };
+        """
+        self.assertEqual(layout_preview.parse_symbols(text), {
+            "FK01": ["F1", "F1", "F1", "F1", "XF86Switch_VT_1"],
+            "FK13": ["XF86Tools"], "FK19": ["NoSymbol"]})
+
+    @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp unavailable")
+    def test_function_output_uses_xkb_type_instead_of_nominal_level(self):
+        from uok_backends.shortcut_layers import Keymap
+        data = layout_preview.compile_layout("es")
+        try:
+            with Keymap(data.encode()):
+                pass
+        except (OSError, ValueError):
+            self.skipTest("libxkbcommon unavailable")
+        symbols = layout_preview.parse_symbols(data)
+        self.assertEqual(layout_preview.function_outputs(data, {"FK01"}, {"ctrl"}), {"FK01": "F1"})
+        if "XF86Switch_VT_1" in symbols.get("FK01", []):
+            self.assertEqual(layout_preview.function_outputs(data, {"FK01"}, {"ctrl", "alt"}),
+                             {"FK01": "XF86Switch_VT_1"})
+        if symbols.get("FK13") == ["XF86Tools"]:
+            self.assertEqual(layout_preview.function_outputs(data, {"FK13"}, {"ctrl", "shift"}),
+                             {"FK13": "XF86Tools"})
+        missing = layout_preview.function_outputs(data, {"NOT_A_KEY"}, {"ctrl"})
+        self.assertEqual(missing, {"NOT_A_KEY": "NoSymbol"})
+
     def test_invalid_include_rejected_before_compilation(self):
         with patch.object(layout_preview.subprocess, "run") as run:
             with self.assertRaises(ValueError):

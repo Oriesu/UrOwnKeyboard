@@ -149,8 +149,6 @@ def uok_editor_system_source_rows():
 
 
 
-KEY_BLOCK_RE = re.compile(r"key\s+<([^>]+)>\s*\{(.*?)\};", re.S)
-KEY_SYMBOLS_RE = re.compile(r"\[([^\]]*)\]", re.S)
 
 def run(cmd):
     try:
@@ -361,28 +359,7 @@ def current_symbols_text():
     return current_display_symbols_text()
 
 def parse_key_symbols(text):
-    out = {}
-    for code, body in KEY_BLOCK_RE.findall(text or ""):
-        matches = KEY_SYMBOLS_RE.findall(body)
-        if not matches:
-            continue
-        # En dumps reales de xkbcomp puede aparecer:
-        # key <AC10> { [ ntilde, Ntilde ] };
-        # o:
-        # key <AC10> { symbols[Group1]= [ odiaeresis, Odiaeresis ] };
-        symbols_body = matches[-1]
-        parts = []
-        for p in symbols_body.replace("\n", " ").split(","):
-            p = p.strip()
-            if not p:
-                continue
-            if "=" in p:
-                p = p.split("=", 1)[-1].strip()
-            if p:
-                parts.append(p)
-        if parts:
-            out[code] = parts[:4]
-    return out
+    return layout_preview.parse_symbols(text)
 
 def parse_keycodes(text):
     return physical_keys.parse_keycodes(text)
@@ -523,6 +500,7 @@ class UokLayoutEditor(Gtk.Window):
         self.maximize()  # Start maximized, but keep normal window controls.
         self.connect("destroy", Gtk.main_quit)
         text = current_symbols_text()
+        self.base_keymap = text
         self.base_symbols = parse_key_symbols(text)
         self.layout_keycodes = parse_keycodes(text)
         self.keycode_to_name = physical_keys.session_keycodes()
@@ -537,7 +515,7 @@ class UokLayoutEditor(Gtk.Window):
         self.buttons = {}
         self.extra_keys = []
         self.captured_special = set()
-        self.function_key_row = physical_keys.function_row(self.hardware_keys)
+        self.function_key_row = physical_keys.function_row(self.hardware_keys, symbols=self.base_symbols)
         self.show_keypad = physical_keys.has_numeric_keypad(self.hardware_keys)
         # Separador redimensionable izquierda/derecha.
         root_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
@@ -821,6 +799,7 @@ class UokLayoutEditor(Gtk.Window):
         if not self.can_leave_shortcuts():
             return False
         self.shortcut_profile_id = profile_id
+        self.base_keymap = text
         self.base_symbols = parsed
         self.layout_keycodes = parse_keycodes(text)
         self.keycode_to_name = physical_keys.session_keycodes()
@@ -828,7 +807,7 @@ class UokLayoutEditor(Gtk.Window):
             self.layout_keycodes, self.base_symbols, self.hardware_keys, self.captured_positions,
             self.geometry)
         self.layout_rows = layout_rows(self.positions, physical_keys.row_geometry(self.geometry, self.positions))
-        self.function_key_row = physical_keys.function_row(self.hardware_keys, self.captured_special)
+        self.function_key_row = physical_keys.function_row(self.hardware_keys, self.captured_special, symbols=self.base_symbols)
         self.include_name = include
         self.changes.clear()
         self.buttons.clear()
@@ -856,7 +835,7 @@ class UokLayoutEditor(Gtk.Window):
         if getattr(self, "shortcut_panel", None):
             self.shortcut_panel.set_positions(self.positions, functions=self.function_key_row,
                                              keypad=self.show_keypad, original_symbols=self.base_symbols,
-                                             geometry=physical_keys.row_geometry(self.geometry, self.positions))
+                                             captured=self.captured_special, geometry=physical_keys.row_geometry(self.geometry, self.positions))
 
     def on_geometry_change(self, selector):
         self.geometry = selector.get_active_id() or "auto"
@@ -906,12 +885,23 @@ class UokLayoutEditor(Gtk.Window):
         btn.set_vexpand(False)
         btn.set_hexpand(False)
         btn.set_label(self.button_label(code, fallback))
-        btn.set_tooltip_text(" / ".join(self.symbols_for_code(code)))
+        btn.set_tooltip_text(self.key_tooltip(code))
         btn.connect("clicked", self.on_edit_key, code)
         self.buttons[code] = (btn, fallback)
         return btn
 
+    def function_symbols(self, code):
+        return self.changes.get(code, self.base_symbols.get(code, ()))
+
+    def key_tooltip(self, code):
+        if code in {item[0] for item in self.function_key_row}:
+            return physical_keys.function_key_tooltip(code, self.function_symbols(code),
+                advertised=self.hardware_keys, captured=code in self.captured_special)
+        return " / ".join(self.symbols_for_code(code))
+
     def button_label(self, code, fallback):
+        if code in {item[0] for item in self.function_key_row}:
+            return physical_keys.function_key_legend(code, self.function_symbols(code))
         symbols = self.symbols_for_code(code)
         if code in physical_keys.KEYPAD_CODES and (
                 all(s.startswith("KP_") or s in {"NoSymbol", "Num_Lock"} for s in symbols)):
@@ -924,7 +914,7 @@ class UokLayoutEditor(Gtk.Window):
         if code in self.buttons:
             btn, fallback = self.buttons[code]
             btn.set_label(self.button_label(code, fallback))
-            btn.set_tooltip_text(" / ".join(self.symbols_for_code(code)))
+            btn.set_tooltip_text(self.key_tooltip(code))
 
     def on_edit_key(self, _button, code):
         dialog = EditKeyDialog(self, code, self.entry_values_for_code(code))
@@ -969,9 +959,9 @@ class UokLayoutEditor(Gtk.Window):
         code = dialog.detected
         dialog.destroy()
         if response == Gtk.ResponseType.OK and code:
-            if physical_keys.is_function(code):
+            if physical_keys.is_function(code) or physical_keys.media_position(code, self.base_symbols.get(code, ())):
                 self.captured_special.add(code)
-                self.function_key_row = physical_keys.function_row(self.hardware_keys, self.captured_special)
+                self.function_key_row = physical_keys.function_row(self.hardware_keys, self.captured_special, symbols=self.base_symbols)
                 self.sync_shortcut_geometry()
                 self.draw_keyboard()
                 return
@@ -1049,7 +1039,8 @@ class UokLayoutEditor(Gtk.Window):
             panel = shortcut_editor.ShortcutPanel(self, profile, name, lambda: self.on_save(None),
                                                   positions=self.positions, functions=self.function_key_row,
                                                   keypad=self.show_keypad, original_symbols=self.base_symbols,
-                                             geometry=physical_keys.row_geometry(self.geometry, self.positions))
+                                                  original_keymap=self.base_keymap, hardware=self.hardware_keys,
+                                                  captured=self.captured_special, geometry=physical_keys.row_geometry(self.geometry, self.positions))
             self.shortcut_panel = panel
             self.shortcut_slot.pack_start(panel, True, True, 0)
         except (ValueError, user_xkb.PublicationError, KeyError) as exc:
@@ -1136,6 +1127,8 @@ def show_layout_preview(profile_id=None, source=None):
     codes = parse_keycodes(text)
     hardware = physical_keys.hardware_positions()
     positions = physical_keys.visible_positions(codes, symbols, hardware)
+    functions = physical_keys.function_row(hardware, symbols=symbols)
+    function_codes = {item[0] for item in functions}
     window = Gtk.Window(title=title + " · UrOwnKeyboard")
     window.set_default_size(1100, 620)
     window.maximize()
@@ -1156,6 +1149,11 @@ def show_layout_preview(profile_id=None, source=None):
         for child in canvas.get_children():
             child.destroy()
         def key(code, fallback):
+            if code in function_codes:
+                btn = Gtk.Button(label=physical_keys.function_key_legend(code, symbols.get(code, ())))
+                btn.set_tooltip_text(physical_keys.function_key_tooltip(code, symbols.get(code, ()),
+                                                                       advertised=hardware))
+                return btn
             values = [keysym_to_text(value) if value not in ("NoSymbol", "VoidSymbol") else ""
                       for value in symbols.get(code, ())[:4]]
             values += [""] * (4-len(values))
@@ -1166,7 +1164,7 @@ def show_layout_preview(profile_id=None, source=None):
             btn.set_tooltip_text(code + ": " + " / ".join(symbols.get(code, ())))
             return btn
         keyboard_view.populate(canvas, layout_rows(positions, physical_keys.row_geometry("auto", positions)),
-                               physical_keys.function_row(hardware), pad_toggle.get_active(), zoom, key)
+                               functions, pad_toggle.get_active(), zoom, key)
         canvas.show_all()
     zoom = keyboard_zoom.KeyboardZoom(draw)
     toolbar.pack_end(zoom.controls, False, False, 0)

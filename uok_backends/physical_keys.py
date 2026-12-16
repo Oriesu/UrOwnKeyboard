@@ -177,33 +177,133 @@ def parse_capabilities(text, word_bits=struct.calcsize("L") * 8):
     return result
 
 
+def _device_group(device):
+    """Match interfaces of a physical peripheral without using device names."""
+    for parent in (device, *device.parents):
+        if (parent / "idVendor").is_file() and (parent / "idProduct").is_file():
+            return ("usb", str(parent))
+    try:
+        # Composite devices commonly expose .../input0 and .../input1.
+        phys = (device / "phys").read_text().strip()
+    except OSError:
+        return None
+    if not phys:
+        return None
+    return ("phys", re.sub(r"/input\d+$", "", phys))
+
+
 def hardware_positions(root=Path("/sys/class/input")):
     """Read advertised capabilities, never input events. None means unknown.
 
     A keyboard may advertise keys it does not physically have; the union of
     attached keyboard devices is not a measurement of their physical geometry.
+    Include secondary interfaces only when associated with a detected keyboard.
     """
     codes = evdev_keycodes()
     if not codes:
         return None
-    keyboards = []
+    devices = []
     for path in sorted(root.glob("event*/device/capabilities/key")):
         try:
+            # uinput/virtual remappers often advertise every possible key.
+            # Their capabilities cannot describe the attached physical devices.
+            resolved = path.resolve()
+            if "virtual" in resolved.parts and "devices" in resolved.parts:
+                continue
             keys = parse_capabilities(path.read_text())
         except (OSError, ValueError):
             continue
-        # A normal keyboard or a standalone numeric keypad (not a mouse).
-        if {28, 30, 44, 57} <= keys or {71, 72, 73, 79, 80, 81, 82} <= keys:
-            keyboards.append({codes[k + 8] for k in keys if k + 8 in codes})
+        keyboard = {28, 30, 44, 57} <= keys or {71, 72, 73, 79, 80, 81, 82} <= keys
+        group = _device_group(resolved.parent.parent)
+        devices.append((keyboard, group, {codes[k + 8] for k in keys if k + 8 in codes}))
+    known_groups = {group for keyboard, group, _ in devices if keyboard and group is not None}
+    keyboards = [names for keyboard, group, names in devices
+                 if keyboard or group is not None and group in known_groups]
     return frozenset().union(*keyboards) if keyboards else None
 
 
-def function_row(advertised, captured=()):
+def media_position(code, symbols):
+    """Media key on a separate XKB position, not an ordinary remapped key."""
+    if is_function(code) or is_alphanumeric(code) or code in KEYPAD_CODES:
+        return False
+    if code in _SPECIAL or code in {"CAPS", "LFSH", "RTSH", "LCTL", "RCTL",
+                                   "LALT", "RALT", "LWIN", "RWIN", "MENU",
+                                   "INS", "PGUP", "PGDN"}:
+        return False
+    return any(s.startswith("XF86") for s in symbols)
+
+
+def function_row(advertised, captured=(), *, symbols=None):
+    """Use physical evidence for inclusion; XKB only describes the output.
+
+    An advertised FK13 may emit XF86Tools instead of F13, and an entirely
+    separate advertised I179 may emit that same symbol. Never merge them.
+    """
     positions = ({f"FK{i:02}" for i in range(1, 13)}
                  if advertised is None else set(advertised))
     positions.update(captured)
-    return [(code, f"F{int(code[2:])}", 1.0)
-            for code in sorted(positions) if is_function(code)]
+    symbols = symbols or {}
+    functions = [(code, shortcut_label(code), 1.0)
+                 for code in sorted(positions) if is_function(code)]
+    media = [(code, code, 1.0) for code in sorted(positions)
+             if media_position(code, symbols.get(code, ()))]
+    return functions + media
+
+
+_MEDIA_NAMES = {
+    "XF86Tools": "Tools", "XF86AudioMicMute": "Mic mute",
+    "XF86TouchpadToggle": "Pad toggle", "XF86TouchpadOn": "Pad on",
+    "XF86TouchpadOff": "Pad off", "XF86Assistant": "Assistant",
+    "XF86AudioMute": "Mute", "XF86AudioLowerVolume": "Vol −",
+    "XF86AudioRaiseVolume": "Vol +", "XF86AudioPlay": "Play",
+    "XF86AudioPause": "Pause", "XF86AudioStop": "Stop",
+    "XF86AudioNext": "Next", "XF86AudioPrev": "Prev",
+    "XF86MonBrightnessUp": "Luz +", "XF86MonBrightnessDown": "Luz −",
+}
+
+
+def function_symbol_label(symbol):
+    if symbol in _MEDIA_NAMES:
+        return _MEDIA_NAMES[symbol]
+    if symbol.startswith("XF86Launch"):
+        return "Launch " + symbol.removeprefix("XF86Launch")
+    if symbol.startswith("XF86Switch_VT_"):
+        return "VT " + symbol.removeprefix("XF86Switch_VT_")
+    return symbol.removeprefix("XF86")
+
+
+def function_key_legend(code, symbols, *, output=None):
+    """Shared presentation, preserving physical identity and unknown outputs.
+
+    A nominal F-number is not evidence that the hardware has a key bearing
+    that legend. Missing XKB symbols must not turn into a fictional F output.
+    """
+    nominal = shortcut_label(code) if is_function(code) else code
+    # Do not present an FK13 position as a real F13 output when its
+    # compiled assignment is a different symbol (or no symbol at all).
+    identity = nominal if nominal in symbols else code
+    # The first four ordinary editing levels are distinct from special
+    # XKB types (e.g. the fifth Ctrl+Alt virtual-terminal switch level).
+    values = tuple(dict.fromkeys(s for s in symbols[:4] if s not in {"NoSymbol", "VoidSymbol", ""}))
+    if output is not None:
+        values = () if output in {"NoSymbol", "VoidSymbol", ""} else (output,)
+    if values == (identity,):
+        return identity
+    return identity + "\n" + (" / ".join(map(function_symbol_label, values)) if values else "—")
+
+
+def function_key_tooltip(code, symbols, *, advertised=None, captured=False):
+    if captured:
+        evidence = "Posición capturada en el editor"
+    elif advertised is not None and code in advertised:
+        evidence = "Anunciada por el dispositivo; presencia y serigrafía no verificadas"
+    elif advertised is None:
+        evidence = "Hardware desconocido; posición de la plantilla"
+    else:
+        evidence = "Posición no anunciada por el hardware"
+    values = [s for s in symbols if s not in {"NoSymbol", "VoidSymbol", ""}]
+    return (f"Posición XKB: <{code}>\n{evidence}\n"
+            "Símbolos XKB: " + (" / ".join(dict.fromkeys(values)) or "Sin símbolo asignado"))
 
 
 def has_numeric_keypad(advertised):
