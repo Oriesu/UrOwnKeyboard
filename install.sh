@@ -2,6 +2,57 @@
 set -e
 APP_NAME="teclado-indicador"
 EXT_UUID="input-source-bridge@urownkeyboard"
+install_user_files() {
+echo "Creating directories..."
+mkdir -p "$HOME/.local/bin"
+mkdir -p "$HOME/.config/teclado-indicador/profiles"
+mkdir -p "$HOME/.config/teclado-indicador/keyd"
+mkdir -p "$HOME/.config/teclado-indicador/xkb"
+mkdir -p "$HOME/.xkb/symbols"
+mkdir -p "$HOME/.config/autostart"
+echo "Checking Python files..."
+python3 -m py_compile teclado-indicador.py uok-layout-editor.py uok_xkb_symbols.py uok_xkb_sources.py uok
+if [ -d uok_backends ]; then
+    find uok_backends -type f -name "*.py" -exec python3 -m py_compile {} \;
+fi
+echo "Installing indicator..."
+cp teclado-indicador.py "$HOME/.local/bin/teclado-indicador.py"
+chmod +x "$HOME/.local/bin/teclado-indicador.py"
+cp uok "$HOME/.local/bin/uok"
+cp uok-layout-editor.py "$HOME/.local/bin/uok-layout-editor.py"
+chmod +x "$HOME/.local/bin/uok-layout-editor.py"
+cp uok_xkb_symbols.py "$HOME/.local/bin/uok_xkb_symbols.py"
+cp uok_xkb_sources.py "$HOME/.local/bin/uok_xkb_sources.py"
+if [ -d uok_backends ]; then
+    rm -rf "$HOME/.local/bin/uok_backends"
+    cp -r uok_backends "$HOME/.local/bin/uok_backends"
+fi
+chmod +x "$HOME/.local/bin/uok"
+}
+install_gnome_bridge() {
+echo "Checking GNOME integration..."
+if command -v gnome-shell >/dev/null 2>&1; then
+    echo "Installing local GNOME extension..."
+    EXT_DIR="$HOME/.local/share/gnome-shell/extensions/$EXT_UUID"
+    mkdir -p "$EXT_DIR"
+    cp gnome-extension/metadata.json "$EXT_DIR/metadata.json"
+    cp gnome-extension/extension.js gnome-extension/shortcuts.js "$EXT_DIR/"
+    echo "Optional GNOME input source bridge installed; not enabled by UOK."
+else
+    echo "GNOME Shell not detected. Skipping the GNOME-specific extension."
+fi
+}
+
+if [ "${1:-}" = "--user-only" ]; then
+    install_user_files
+    install_gnome_bridge
+    echo "UOK user files updated. For GNOME shortcuts run: uok shortcuts setup"
+    exit 0
+fi
+if [ "$#" -ne 0 ]; then
+    echo "Usage: $0 [--user-only]" >&2
+    exit 2
+fi
 echo "Installing dependencias..."
 sudo apt update
 sudo apt install -y python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 zenity gkbd-capplet gnome-shell-extension-appindicator x11-xkb-utils xkb-data libxml2-utils libxkbcommon-tools fonts-noto-core fonts-noto-extra xfconf
@@ -32,33 +83,9 @@ if [ ! -S /run/keyd.socket ] && [ ! -S /var/run/keyd.socket ]; then
     echo "Run: systemctl status keyd --no-pager"
     exit 1
 fi
-echo "Creating directories..."
-mkdir -p "$HOME/.local/bin"
-mkdir -p "$HOME/.config/teclado-indicador/profiles"
-mkdir -p "$HOME/.config/teclado-indicador/keyd"
-mkdir -p "$HOME/.config/teclado-indicador/xkb"
-mkdir -p "$HOME/.xkb/symbols"
-mkdir -p "$HOME/.config/autostart"
-echo "Checking Python files..."
-python3 -m py_compile teclado-indicador.py uok-layout-editor.py uok_xkb_symbols.py uok_xkb_sources.py uok
-if [ -d uok_backends ]; then
-    find uok_backends -type f -name "*.py" -exec python3 -m py_compile {} \;
-fi
 echo "Checking global XKB registry..."
 python3 uok doctor --system-only
-echo "Installing indicator..."
-cp teclado-indicador.py "$HOME/.local/bin/teclado-indicador.py"
-chmod +x "$HOME/.local/bin/teclado-indicador.py"
-cp uok "$HOME/.local/bin/uok"
-cp uok-layout-editor.py "$HOME/.local/bin/uok-layout-editor.py"
-chmod +x "$HOME/.local/bin/uok-layout-editor.py"
-cp uok_xkb_symbols.py "$HOME/.local/bin/uok_xkb_symbols.py"
-cp uok_xkb_sources.py "$HOME/.local/bin/uok_xkb_sources.py"
-if [ -d uok_backends ]; then
-    rm -rf "$HOME/.local/bin/uok_backends"
-    cp -r uok_backends "$HOME/.local/bin/uok_backends"
-fi
-chmod +x "$HOME/.local/bin/uok"
+install_user_files
 echo "Installing helper..."
 sudo cp helpers/keyd-aplicar-conf /usr/local/sbin/keyd-aplicar-conf
 sudo chmod 755 /usr/local/sbin/keyd-aplicar-conf
@@ -122,17 +149,7 @@ Hidden=false
 NoDisplay=false
 StartupNotify=false
 DESKTOP
-echo "Checking GNOME integration..."
-if command -v gnome-shell >/dev/null 2>&1; then
-    echo "Installing local GNOME extension..."
-    EXT_DIR="$HOME/.local/share/gnome-shell/extensions/$EXT_UUID"
-    mkdir -p "$EXT_DIR"
-    cp gnome-extension/metadata.json "$EXT_DIR/metadata.json"
-    cp gnome-extension/extension.js "$EXT_DIR/extension.js"
-    echo "Optional GNOME input source bridge installed; not enabled by UOK."
-else
-    echo "GNOME Shell not detected. Skipping the GNOME-specific extension."
-fi
+install_gnome_bridge
 echo "Starting indicator..."
 pkill -f teclado-indicador.py 2>/dev/null || true
 pkill -f uok-indicator-start 2>/dev/null || true

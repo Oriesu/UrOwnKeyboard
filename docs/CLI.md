@@ -89,3 +89,68 @@ uok doctor --system-only
 
 
 El diagnóstico no realiza reparaciones automáticas. Consulta [operaciones](OPERATIONS.md).
+
+## Atajos por perfil (GNOME Wayland, experimental)
+
+La configuración de atajos se guarda en el perfil UOK, no en otra
+distribución. Se mantiene el archivo XKB original y el mismo ID publicado.
+El backend de GNOME 50 genera grupos auxiliares privados, sin añadirlos al
+selector de fuentes y sin modificar el XKB global ni keyd.
+
+Para actualizar una instalación UOK existente sin reinstalar dependencias:
+ 
+```bash
+./install.sh --user-only
+uok shortcuts setup
+```
+
+El segundo comando habilita explícitamente el puente UOK y retira de la
+sesión las extensiones experimentales de grupos de UOK (no elimina sus
+perfiles ni modifica otros indicadores). Si solicita reiniciar sesión,
+hazlo antes de configurar los atajos. La implementación normal del puente
+sigue disponible en GNOME 45–49; el backend de atajos solamente se habilita
+en GNOME 50, sujeto a las comprobaciones de compatibilidad.
+
+```bash
+uok shortcuts reference dvorak_esprog qwerty
+uok shortcuts bind dvorak_esprog Ctrl+H Ctrl+Z --with-shift
+uok shortcuts show dvorak_esprog
+uok activate dvorak_esprog
+```
+
+- Las **teclas físicas** de entrada corresponden a la posición convencional
+  QWERTY (por ejemplo, H es la sexta letra de la fila central); la salida es
+  una tecla lógica. También se aceptan códigos físicos XKB por compatibilidad.
+- `--with-shift` añade o quita ambas combinaciones de una sola vez.
+- Referencias: `original`, `qwerty`, `qwertz`, `azerty`.
+- El perfil conserva sus símbolos originales y las configuraciones keyd
+  heredadas. En GNOME Wayland UOK no aplica keyd.
+- Al editar una fuente activa publicada, UOK cambia a otra fuente XKB
+  normal previamente configurada. Si no puede verificar una alternativa
+  segura, no cambia el perfil. Activa el perfil cuando termines de editarlo.
+- Si el perfil aún no está publicado, `uok activate` lo publica y registra
+  al seleccionar el perfil, siempre que el backend esté disponible.
+- La selección nativa de GNOME también usa los grupos si el puente está
+  activo. La ruta CLI comprueba el identificador de la configuración
+  compilada; la conmutación asíncrona sigue siendo experimental.
+
+```bash
+uok shortcuts remove dvorak_esprog Ctrl+H --with-shift
+uok shortcuts show dvorak_esprog > shortcuts.json
+uok shortcuts import dvorak_esprog shortcuts.json
+uok shortcuts clear dvorak_esprog
+```
+
+`clear` elimina toda la configuración de atajos, incluida la referencia.
+Las operaciones sobre perfiles ya publicados conservan el ID y la lista de
+fuentes. Los cambios incompatibles se rechazan antes de escribir los
+archivos. Si GNOME no confirma una publicación actualizada, UOK informa
+que se ha guardado, pero que la sesión necesita reiniciarse.
+
+Limitaciones actuales: remapeos de teclas físicas alfabéticas a letras
+lógicas con los mismos modificadores Ctrl/Alt/Super y Shift opcional;
+AltGr siempre mantiene los símbolos originales. Máximo dos grupos
+auxiliares distintos además del perfil y la reserva de GNOME. Las
+acciones de escritorio, ejecutar comandos, desactivar atajos individuales
+y cambiar los modificadores de salida aún no tienen un backend operativo.
+No se promete compatibilidad con otros entornos ni con GNOME 45–49.

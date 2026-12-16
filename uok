@@ -24,7 +24,7 @@ from uok_backends.system_xkb_install import (
     system_xkb_root,
     SYSTEM_XKB_WRITE_BLOCKED,
 )
-from uok_backends import system_sources, user_xkb, profile_inventory, gnome_wayland, profile_removal, state_probe
+from uok_backends import system_sources, user_xkb, profile_inventory, gnome_wayland, profile_removal, state_probe, profile_shortcuts
 from uok_backends.system_xkb_install import strict_gnome_sources
 from uok_backends.source_utils import source_id_to_include
 
@@ -220,6 +220,7 @@ def cmd_list(_args):
         for profile, source in profile_rows:
             active = profile.get("id") == current_id or (source is not None and current_source == source[1:])
             marker = "* " if active else "  "
+            shortcut_mark = " + shortcuts" if "shortcuts" in profile and not profile.get("state_probe") else ""
             keyd_mark = " + keyd" if profile.get("keyd_conf") else ""
             wayland_mark = " + wayland" if profile.get("wayland_ready") or profile.get("system_xkb_id") else ""
             try:
@@ -231,7 +232,7 @@ def cmd_list(_args):
                         publication_mark += " [keyd not applied by native selection]"
             except (user_xkb.PublicationError, OSError):
                 publication_mark = " [user XKB state unknown]"
-            print(f"{marker}{profile.get('id')} — {profile.get('name')}{keyd_mark}{wayland_mark}{publication_mark}")
+            print(f"{marker}{profile.get('id')} — {profile.get('name')}{keyd_mark}{wayland_mark}{publication_mark}{shortcut_mark}")
     else:
         print("UOK profiles: none imported.")
 
@@ -283,9 +284,17 @@ def cmd_activate(args):
     if not profile:
         source = find_system_source(args.profile)
         if source:
+            if source["source_type"] == "xkb":
+                for candidate in load_profiles():
+                    if "shortcuts" not in candidate or candidate.get("state_probe"):
+                        continue
+                    if source["source_id"] == user_xkb.source_id(candidate):
+                        return cmd_activate(argparse.Namespace(profile=candidate["id"]))
             return activate_system_source(source)
         raise SystemExit(f"Configuration or system source does not exist: {args.profile}")
     layout_id = profile["id"]
+    if "shortcuts" in profile and not profile.get("state_probe") and not is_gnome_wayland():
+        raise SystemExit("This profile has shortcuts; no compatible shortcut backend is available in this session.")
     if profile.get("shortcut_probe") and not is_gnome_wayland():
         raise SystemExit("Shortcut probe activation is only supported through GNOME's published XKB source.")
     keyd_conf = profile.get("keyd_conf")
@@ -384,6 +393,40 @@ def cmd_create_state_probe(args):
         raise SystemExit(str(exc))
     print("State probe created, published and registered: " + sid)
     print("Enable the experimental state-probe extension before activating it.")
+    refresh_graphical_indicator()
+
+
+def cmd_shortcuts(args):
+    if args.operation == "setup":
+        result = gnome_wayland.setup_shortcuts()
+        if not result.ok:
+            raise SystemExit(result.message + ("\n" + result.details if result.details else ""))
+        print(result.message)
+        return
+    profile = find_profile(args.profile)
+    if not profile:
+        raise SystemExit("Configuration does not exist: " + args.profile)
+    try:
+        data = profile_shortcuts.config(profile)
+        if args.operation == "show":
+            print(json.dumps(data, indent=2, ensure_ascii=False))
+            return
+        if args.operation == "import":
+            data = json.loads(Path(args.file).read_text(encoding="utf-8"))
+        elif args.operation == "reference":
+            data["reference"] = args.reference
+        elif args.operation == "bind":
+            data = profile_shortcuts.bind(data, args.source, args.target, args.with_shift)
+        elif args.operation == "remove":
+            data = profile_shortcuts.remove(data, args.source, args.with_shift)
+        elif args.operation == "clear":
+            data = None
+        configured = profile_shortcuts.save(profile, data, PROFILES)
+    except (user_xkb.PublicationError, OSError, ValueError, KeyError) as exc:
+        raise SystemExit(str(exc))
+    print("Shortcuts saved for: " + profile["name"])
+    if configured:
+        print("Published source updated; activate the profile to use it.")
     refresh_graphical_indicator()
 
 
@@ -710,6 +753,8 @@ def cmd_doctor(args):
             else:
                 value = (result.stdout or result.stderr or "").strip()
                 print(f"{label}: {value}")
+    if not args.system_only and is_gnome_wayland():
+        print("UOK shortcut backend:", "available (experimental)" if gnome_wayland.shortcuts_available() else "unavailable")
     print()
     if problems:
         print("Problems found:")
@@ -776,6 +821,23 @@ Command-specific help:
     p.add_argument("profile", help="Original UOK configuration ID or name")
     p.add_argument("--shortcuts", help="Manual shortcut configuration JSON")
     p.set_defaults(func=cmd_create_state_probe)
+    p = sub.add_parser("shortcuts", help="Manage shortcut settings of a normal UOK profile")
+    operations = p.add_subparsers(dest="operation", required=True)
+    setup = operations.add_parser("setup", help="Enable the GNOME shortcut backend (opt-in)")
+    setup.set_defaults(func=cmd_shortcuts)
+    for operation in ("show", "import", "reference", "bind", "remove", "clear"):
+        command = operations.add_parser(operation)
+        command.add_argument("profile", help="Configuration ID or name")
+        if operation == "import":
+            command.add_argument("file", help="Shortcut configuration JSON")
+        if operation == "reference":
+            command.add_argument("reference", choices=("original", "qwerty", "qwertz", "azerty"))
+        if operation in ("bind", "remove"):
+            command.add_argument("source", help="Physical combination, e.g. Ctrl+H (QWERTY position)")
+            command.add_argument("--with-shift", action="store_true", help="Also include its Shift version")
+        if operation == "bind":
+            command.add_argument("target", help="Logical combination, e.g. Ctrl+Z")
+        command.set_defaults(func=cmd_shortcuts)
     p = sub.add_parser("publish", help="Publish a profile into user XKB (experimental)")
     p.add_argument("profile", help="Configuration ID or name")
     p.set_defaults(func=cmd_publish)

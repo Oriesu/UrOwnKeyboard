@@ -1,6 +1,7 @@
 """GNOME Wayland source bridge; never writes GNOME preferences or XKB maps."""
 import ast
 import json
+import re
 import subprocess
 import time
 
@@ -80,3 +81,75 @@ def set_current_index(index):
 
 def verify_index(index):
     return current_index() == index
+
+
+def _shortcut_call(method, *args):
+    try:
+        result = _call(method, *args)
+        if result.returncode == 0:
+            return ast.literal_eval(result.stdout.strip().replace("(true,)", "(True,)").replace("(false,)", "(False,)"))
+    except (OSError, ValueError, SyntaxError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def shortcuts_available():
+    return _shortcut_call("ShortcutsAvailable") == (True,)
+
+
+def reload_shortcuts():
+    return _shortcut_call("ReloadShortcuts") == (True,)
+
+
+def shortcut_token(sid):
+    value = _shortcut_call("ShortcutToken", sid)
+    return value[0] if isinstance(value, tuple) and len(value) == 1 and isinstance(value[0], str) else None
+
+
+def confirm_shortcut_plan(sid, token):
+    if not shortcuts_available() or not reload_shortcuts():
+        return ActivationResult.fail("GNOME shortcut backend unavailable; update UOK and restart the session.")
+    for attempt in range(10):
+        if shortcut_token(sid) == token:
+            return ActivationResult.ok_result()
+        if attempt < 9:
+            time.sleep(0.1)
+    return ActivationResult.fail("GNOME did not load the requested shortcut plan", sid)
+
+
+def setup_shortcuts():
+    """Explicit, opt-in upgrade of UOK's own GNOME extensions only."""
+    from .session import is_gnome_wayland
+    from .system_xkb_install import strict_gnome_sources
+    if not is_gnome_wayland():
+        return ActivationResult.fail("Shortcut setup requires GNOME Wayland")
+    try:
+        version = subprocess.run(["gnome-shell", "--version"], text=True, capture_output=True, timeout=5)
+        if version.returncode or not re.match(r"^GNOME Shell 50(?:\.|$)", version.stdout.strip()):
+            return ActivationResult.fail("The shortcut backend is currently limited to GNOME Shell 50")
+        def extensions(*args):
+            return subprocess.run(["gnome-extensions", *args], text=True, capture_output=True, timeout=10)
+        listed = extensions("list", "--enabled")
+        if listed.returncode:
+            return ActivationResult.fail("Cannot inspect enabled GNOME extensions")
+        probes = {"state-probe@urownkeyboard", "group-probe@urownkeyboard"}
+        for uuid in probes.intersection(listed.stdout.splitlines()):
+            current = current_source()
+            sources = strict_gnome_sources()
+            if sources is None or current not in sources:
+                return ActivationResult.fail("Cannot confirm the current keyboard before replacing a probe")
+            if current[0] == "xkb" and current[1] in {"uok_state_probe", "uok_ctrl_probe", "uok_layers_probe"}:
+                fallback = next((item for item in sources if item[0] == "xkb" and not item[1].startswith("uok_")), None)
+                if fallback is None or not activate_source(*fallback).ok:
+                    return ActivationResult.fail("Select a regular keyboard before replacing the experimental extension")
+            result = extensions("disable", uuid)
+            if result.returncode:
+                return ActivationResult.fail("Cannot disable the old UOK experimental extension", result.stderr)
+        result = extensions("enable", BRIDGE_UUID)
+        if result.returncode:
+            return ActivationResult.fail("Could not enable the UOK bridge. Log out, log in, then retry setup.", result.stderr)
+        if shortcuts_available():
+            return ActivationResult.ok_result("UOK shortcut backend available")
+        return ActivationResult.ok_result("UOK bridge enabled. Log out and back in to load the updated shortcut backend.")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return ActivationResult.fail("Cannot set up GNOME shortcuts", str(exc))

@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import ctrl_shortcuts, shortcut_layers
+from . import ctrl_shortcuts, shortcut_layers, manual_shortcuts
 
 
 class PublicationError(RuntimeError):
@@ -379,14 +379,42 @@ def _publish_probe(profile):
             raise
     return sid
 
+def publication_data(profile):
+    data = Path(profile["xkb_file"]).read_bytes()
+    if not data:
+        raise PublicationError("Empty XKB symbols file")
+    if "shortcuts" in profile and not profile.get("state_probe"):
+        try:
+            return manual_shortcuts.build_publication(
+                data.decode("utf-8"), profile["shortcuts"], source_id(profile)).encode("utf-8")
+        except (ValueError, KeyError, OSError, subprocess.TimeoutExpired) as exc:
+            raise PublicationError(f"Cannot compile profile shortcuts: {exc}") from exc
+    return data
+
+
+def shortcut_token(profile):
+    """Match the local configuration with its intact published plan."""
+    sid = published_source_id(profile)
+    if not sid or "shortcuts" not in profile or profile.get("state_probe"):
+        return None
+    try:
+        data = read_file(user_root() / "symbols" / sid)
+        plan = manual_shortcuts.read_publication_plan(data.decode("utf-8"))
+        expected = manual_shortcuts.plan_token(
+            Path(profile["xkb_file"]).read_bytes().decode("utf-8"), profile["shortcuts"], sid)
+        if not plan or plan.get("source") != sid or plan.get("token") != expected:
+            raise ValueError("Published shortcuts are out of date")
+        return expected
+    except (ValueError, AttributeError, OSError, KeyError) as exc:
+        raise PublicationError(f"Cannot verify shortcut plan: {exc}") from exc
+
+
 def publish(profile):
     if is_shortcut_probe(profile):
         return _publish_probe(profile)
     sid = source_id(profile)
     root = user_root()
-    data = Path(profile["xkb_file"]).read_bytes()
-    if not data:
-        raise PublicationError("Empty XKB symbols file")
+    data = publication_data(profile)
     label = str(profile.get("name") or profile["id"])
     if any(ord(ch) < 32 for ch in label):
         raise PublicationError("Invalid profile name for XML")

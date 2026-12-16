@@ -1,4 +1,5 @@
 import unittest
+import shutil
 from unittest.mock import patch
 from uok_backends import shortcut_model as model, manual_shortcuts as manual
 
@@ -61,6 +62,7 @@ class ManualShortcutsTests(unittest.TestCase):
         self.assertIn('symbols[Group1] = [ z, Z ]', symbols)
         self.assertEqual(len(manifest["groups"]), 2)
 
+    @unittest.skipUnless(shutil.which("xkbcli"), "xkbcli not installed")
     def test_real_compilation(self):
         original = 'default partial alphanumeric_keys xkb_symbols "basic" { include "us(dvorak)" include "level3(ralt_switch)" };'
         manual.build(original, config(binding("AC06", ["ctrl"], "z"),

@@ -133,10 +133,32 @@ def ensure_profile_available_in_gnome(profile):
 
 
 def activate_profile_gnome_wayland(profile):
-    from . import user_xkb
+    from . import user_xkb, gnome_wayland, profile_removal
+    managed = "shortcuts" in profile and not profile.get("state_probe")
     try:
+        if managed and not gnome_wayland.shortcuts_available():
+            return ActivationResult.fail("GNOME shortcuts unavailable; update UOK and restart the session.")
         sid = user_xkb.published_source_id(profile)
-    except (user_xkb.PublicationError, OSError) as exc:
+        if managed:
+            # Explicit profile activation may publish and register its single
+            # owned source. Never adopt an unverified pre-existing source.
+            sources = strict_gnome_sources()
+            if sources is None:
+                return ActivationResult.fail("Cannot verify GNOME input sources")
+            target = ("xkb", user_xkb.source_id(profile))
+            if not sid:
+                if any(profile_removal._matches(item, target[1]) for item in sources):
+                    return ActivationResult.fail("Unverified input source; nothing changed")
+                sid = user_xkb.publish(profile)
+            token = user_xkb.shortcut_token(profile)
+            if not token:
+                return ActivationResult.fail("Cannot verify published shortcuts")
+            if target not in sources:
+                profile_removal._write_sources(sources, sources + [target])
+            ready = gnome_wayland.confirm_shortcut_plan(sid, token)
+            if not ready.ok:
+                return ready
+    except (user_xkb.PublicationError, OSError, ValueError) as exc:
         return ActivationResult.fail("Cannot verify the user XKB publication", str(exc))
     if not sid:
         return ActivationResult.fail("Publish this profile with uok publish, then add it in GNOME Settings.")

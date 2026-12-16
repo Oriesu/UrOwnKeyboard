@@ -3,6 +3,8 @@
 This is not a general shortcut executor. Unsupported actions fail closed.
 """
 import re
+import hashlib
+import json
 import subprocess
 import tempfile
 from pathlib import Path
@@ -48,7 +50,9 @@ def plan(data):
     return config, groups, state_map
 
 
-def build(original, data, verify=True):
+def build(original, data, verify=True, *, sid=SID, variant_prefix="uok_shortcuts"):
+    if not re.fullmatch(r"uok_[a-z0-9_]{1,100}", sid) or not re.fullmatch(r"[a-z0-9_]+", variant_prefix):
+        raise ValueError("Invalid shortcut symbols identifier")
     config, groups, states = plan(data)
     sections = re.findall(r'\bxkb_symbols\s+"([^"]+)"\s*\{', original)
     if len(sections) != 1:
@@ -61,9 +65,9 @@ def build(original, data, verify=True):
         if ref != "original" and not overrides:
             layout, variant = NATIVE[ref]
         else:
-            layout, variant = SID, f"uok_shortcuts_{index}"
+            layout, variant = sid, f"{variant_prefix}_{index}"
             if ref == "original":
-                include = SID + "(" + sections[0] + ")"
+                include = sid + "(" + sections[0] + ")"
             else:
                 native, native_variant = NATIVE[ref]
                 include = native + "(" + (native_variant or "basic") + ")"
@@ -77,16 +81,16 @@ def build(original, data, verify=True):
         descriptions.append({"layout": layout, "variant": variant})
     manifest = {"groups": descriptions, "states": states}
     if verify:
-        verify_map(compiled, config, manifest)
+        verify_map(compiled, config, manifest, sid=sid)
     return compiled, manifest, config
 
 
-def verify_map(symbols, config, manifest):
+def verify_map(symbols, config, manifest, *, sid=SID):
     with tempfile.TemporaryDirectory(prefix="uok-manual-") as directory:
         root = Path(directory)
         (root / "symbols").mkdir()
-        (root / "symbols" / SID).write_text(symbols, encoding="utf-8")
-        groups = [{"layout": SID, "variant": ""}] + manifest["groups"]
+        (root / "symbols" / sid).write_text(symbols, encoding="utf-8")
+        groups = [{"layout": sid, "variant": ""}] + manifest["groups"]
         # Include the fourth group when available to model Shell's fallback.
         groups.append({"layout": "es", "variant": ""})
         result = subprocess.run(
@@ -111,3 +115,30 @@ def verify_map(symbols, config, manifest):
                                                     ("super", "Super")) if mod in mods}
                 if symbol != expected or not required.issubset(preserved):
                     raise ValueError(f"{trigger}: compiled shortcut differs ({symbol}, {preserved})")
+
+
+# Only generated user publications carry this header. Original symbols stay
+# untouched; the plan and the compiled symbols share the registry checksum.
+PLAN_HEADER = "// UOK shortcut plan v1 "
+
+
+def plan_token(original, config, sid):
+    encoded = json.dumps(model.normalize(config), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256((sid + "\0" + encoded + "\0" + original).encode("utf-8")).hexdigest()
+
+
+def build_publication(original, data, sid, verify=True):
+    token = plan_token(original, data, sid)
+    # A changed configuration gets distinct variant names, so Shell cannot
+    # reuse a keymap description from the previous generated variants.
+    symbols, manifest, _ = build(original, data, verify, sid=sid,
+                                 variant_prefix="uok_sc_" + token[:16])
+    plan = {"source": sid, "token": token, **manifest}
+    return PLAN_HEADER + json.dumps(plan, separators=(",", ":")) + "\n" + symbols
+
+
+def read_publication_plan(data):
+    first = data.split("\n", 1)[0]
+    if not first.startswith(PLAN_HEADER):
+        return None
+    return json.loads(first[len(PLAN_HEADER):])

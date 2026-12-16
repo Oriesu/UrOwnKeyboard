@@ -94,3 +94,13 @@ En **GNOME Wayland**, los perfiles nuevos se guardan localmente, pero su registr
 Se trata de una herramienta en evolución, no de un producto validado de forma exhaustiva en todas las combinaciones de sesión y escritorio. La ruta GNOME Wayland, la detección de perfiles del sistema, la convivencia con indicadores nativos y la limpieza de fuentes requieren pruebas en entornos reales.
 
 El repositorio no incluye actualmente un archivo `LICENSE`; su disponibilidad pública en GitHub **no establece por sí misma una licencia de reutilización**.
+
+### Atajos configurables en el perfil
+
+La rama de desarrollo incorpora una primera integración experimental de
+los atajos manuales con los perfiles normales en GNOME Wayland (Shell 50).
+No se crea una distribución adicional ni se modifica el XKB original.
+Usa `uok shortcuts --help` y consulta la
+[referencia de comandos](docs/CLI.md#atajos-por-perfil-gnome-wayland-experimental)
+para configurar referencias, remapeos, importación y exportación.
+El editor visual todavía no utiliza este nuevo modelo.
