@@ -36,6 +36,16 @@ class ManualShortcutsTests(unittest.TestCase):
         self.assertEqual(len(groups), 2)
         self.assertEqual(states["ctrl"], states["ctrl+shift"])
 
+    def test_same_position_can_have_separate_ctrl_and_alt_targets(self):
+        data = config(binding("AC06", ["ctrl"], "z"), binding("AC06", ["alt"], "x"))
+        symbols, manifest, _ = manual.build(
+            'default xkb_symbols "basic" { include "us" };', data, False, sid="uok_test")
+        self.assertIn('type[Group1] = "ALPHABETIC", symbols[Group1] = [ z, Z ]', symbols)
+        self.assertIn('type[Group1] = "UOK_SC_', symbols)
+        self.assertEqual(manifest["states"]["ctrl"], 2)
+        self.assertEqual(manifest["states"]["ctrl+shift"], 1)
+        self.assertEqual(manifest["states"]["alt"], 1)
+
     def test_group_budget_and_modifier_change_refused(self):
         with self.assertRaises(ValueError):
             manual.plan(config(binding("AC06", ["ctrl"], "z"),

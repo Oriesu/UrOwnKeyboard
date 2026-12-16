@@ -16,9 +16,9 @@ class ReferencesTests(unittest.TestCase):
         self.assertFalse(drafts)
         _, groups, states = compiler.plan(b.project(data)[0])
         self.assertEqual(len(groups), 2)
-        self.assertEqual(states["ctrl"], states["alt"])
+        self.assertNotEqual(states["ctrl"], states["alt"])
         self.assertEqual(states["ctrl+shift"], states["ctrl"])
-        self.assertNotEqual(states["alt+shift"], states["alt"])
+        self.assertEqual(states["alt+shift"], states["alt"])
         self.assertEqual(states["ctrl+altgr"], 0)
         del data["rules"]["Alt+V"]
         self.assertFalse(b.project(data)[1])
@@ -35,7 +35,7 @@ class ReferencesTests(unittest.TestCase):
         source = (b'xkb_keymap { xkb_keycodes { include "evdev+aliases(qwerty)" }; '
                   b'xkb_types { include "complete+uok_test(basic)" }; '
                   b'xkb_compatibility { include "complete" }; '
-                  b'xkb_symbols { include "pc+uok_test+us(altgr-intl):2+'
+                  b'xkb_symbols { include "pc+uok_test+uok_test(uok_shortcuts_1):2+'
                   b'uok_test(uok_shortcuts_2):3+es:4+inet(evdev)" }; };')
         with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {"XKB_CONFIG_EXTRA_PATH": d}):
             root = Path(d)
@@ -46,12 +46,14 @@ class ReferencesTests(unittest.TestCase):
             with compiler.xkb.Keymap(source) as km:
                 compiler.verify_shared(km, config, manifest)
                 self.assertEqual(km.sample("AC06", (False,) * 6)[0], "d")
+                self.assertEqual(km.sample("AC06", (False,) * 6, 2)[0], "z")
+                self.assertEqual(km.sample("AC06", (True,) + (False,) * 5, 2)[0], "Z")
                 ctrl = (False, False, True, False, False, False)
                 alt = (False, False, False, True, False, False)
                 self.assertEqual(km.sample("AC06", ctrl, 2), ("z", ("Control",)))
                 self.assertEqual(km.sample("AB04", ctrl, 2), ("v", ("Control",)))
-                self.assertEqual(km.sample("AC06", alt, 2), ("h", ("Alt",)))
-                self.assertEqual(km.sample("AB04", alt, 2), ("b", ("Alt",)))
+                self.assertEqual(km.sample("AC06", alt, 1), ("h", ("Alt",)))
+                self.assertEqual(km.sample("AB04", alt, 1), ("b", ("Alt",)))
 
     def test_unsupported_is_separate(self):
         data = {"version": 2, "reference": "qwerty",

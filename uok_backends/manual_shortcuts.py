@@ -46,16 +46,25 @@ def plan(data):
         state_map[key] = groups.index(signature) + 1
     # GNOME appends its locale fallback; base + at most two shortcut groups.
     if len(groups) > 2:
-        # Leave working plans alone. One unmodified reference plus one
-        # conditional variant for all exact modifier sets with exceptions.
+        # Keep a conventional alphabetic group for Ctrl shortcuts. Some
+        # clients look up the key again with Control removed. The other
+        # states share a conditional variant of the reference.
         if ref != "qwerty" or any(k not in LETTERS for row in bindings.values() for k in row):
             raise ValueError("Más de dos grupos. El grupo compartido requiere letras de la referencia QWERTY.")
-        keys = sorted({k for row in bindings.values() for k in row})
+        preferred = bindings.get(("ctrl",)) or bindings.get(("ctrl", "shift"))
+        if preferred:
+            keys = sorted({k for row in bindings.values() if row != preferred for k in row})
+            groups = [(ref, tuple((k, None) for k in keys)),
+                      (ref, tuple(sorted(preferred.items())))]
+        else:
+            keys = sorted({k for row in bindings.values() for k in row})
+            groups = [(ref, ()), (ref, tuple((k, None) for k in keys))]
         for mods in model.states():
             key = model.state_key(mods)
             if state_map[key]:
-                state_map[key] = 2 if tuple(mods) in bindings else 1
-        groups = [(ref, ()), (ref, tuple((k, None) for k in keys))]
+                row = bindings.get(tuple(mods))
+                dedicated = row == preferred if preferred else bool(row)
+                state_map[key] = 2 if dedicated else 1
     return config, groups, state_map
 
 
@@ -128,7 +137,7 @@ def build(original, data, verify=True, *, sid=SID, variant_prefix="uok_shortcuts
             lines = [f'partial alphanumeric_keys xkb_symbols "{variant}" {{',
                      f'    include "{include}"']
             for key, letter in overrides:
-                if key in declarations:
+                if letter is None:
                     lines.append("    " + declarations[key])
                     continue
                 lines.append(f'    replace key <{key}> {{ type[Group1] = "ALPHABETIC", '
@@ -187,6 +196,14 @@ def verify_shared(km, config, manifest):
     expected = {(model.state_key(e["trigger"]["modifiers"]), e["trigger"]["key"]):
                 e["action"]["key"].lower() for e in config["bindings"]}
     keys = {k for _, k in expected}
+    preferred = "ctrl" if any(mask == "ctrl" for mask, _ in expected) else "ctrl+shift"
+    for (mask, key), letter in expected.items():
+        if mask == preferred:
+            group = manifest["states"][mask]
+            for shift in (False, True):
+                plain = (shift, False, False, False, False, False)
+                if km.sample(key, plain, group)[0] != (letter.upper() if shift else letter):
+                    raise ValueError(f"{mask} {key}: el atajo pierde su letra al retirar Ctrl")
     for state in xkb.STATES:
         shift, lock, ctrl, alt, super_, altgr = state
         mask = model.state_key([m for m, on in zip(
@@ -197,10 +214,9 @@ def verify_shared(km, config, manifest):
                 raise ValueError("El grupo compartido afecta a la escritura o AltGr")
             continue
         for key in keys:
-            symbol, preserved = km.sample(key, state, 1)
-            if (mask, key) in expected:
-                letter = expected[mask, key]
-                symbol = letter.upper() if shift != lock else letter
+            letter = expected.get((mask, key), LETTERS[key])
+            symbol = letter.upper() if shift != lock else letter
+            preserved = tuple(m for m, on in zip(xkb.MODS[2:5], state[2:5]) if on)
             if km.sample(key, state, group) != (symbol, preserved):
                 raise ValueError(f"{mask} {key}: el grupo compartido altera el símbolo o los modificadores")
 
@@ -212,6 +228,11 @@ PLAN_HEADER = "// UOK shortcut plan v1 "
 
 def plan_token(original, config, sid):
     encoded = json.dumps(model.normalize(config), sort_keys=True, separators=(",", ":"))
+    # Invalidate the previous conditional-only variants even when the user
+    # has not edited their bindings. Leave all unaffected tokens intact.
+    _, groups, _ = plan(config)
+    if shared_keys(groups[:1]):
+        encoded = "ctrl-base-v2:" + encoded
     return hashlib.sha256((sid + "\0" + encoded + "\0" + original).encode("utf-8")).hexdigest()
 
 

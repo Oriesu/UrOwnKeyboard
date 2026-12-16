@@ -221,8 +221,9 @@ Las variantes disponibles dependen del catálogo XKB del equipo.
 «Bloquear» es una prueba local y no impide que una aplicación reciba el atajo.
 Las acciones de escritorio sin soporte global solo se pueden simular.
 Cuando los remapeos de letras con referencia QWERTY superan los dos grupos
-auxiliares, UOK conserva la referencia en uno y agrupa las excepciones en
-el otro. Por ejemplo, Ctrl+H → Ctrl+Z y Alt+V → Alt+B conservan Ctrl+V y
+auxiliares, UOK da prioridad a Ctrl para que las aplicaciones que consultan
+la letra sin modificadores reciban el destino del atajo. El resto de los
+remapeos comparte grupo con la referencia. Por ejemplo, Ctrl+H → Ctrl+Z y Alt+V → Alt+B conservan Ctrl+V y
 Alt+H. La combinación con Mayús se asigna por separado o con --with-shift.
 
 Esta opción requiere soporte de evdev.post (libxkbcommon y xkbcli 1.13 o
