@@ -10,8 +10,6 @@
 `install.sh` está pensado para Debian/Ubuntu y derivadas con `apt` y `systemd`, y **modifica el sistema**. Entre otras operaciones:
 
 - Instala dependencias GTK, Ayatana/AppIndicator, XKB y herramientas de escritorio mediante `apt`.
-- Instala `keyd` si no existe (intenta `apt` y, como alternativa, compilarlo desde GitHub), e inicia/habilita el servicio.
-- Copia el helper privilegiado a `/usr/local/sbin/keyd-aplicar-conf` y crea `/etc/sudoers.d/teclado-indicador-keyd`, que permite a tu usuario ejecutar **ese helper concreto sin contraseña**.
 - Copia ejecutables Python a `~/.local/bin/`, crea autoinicio y, si detecta GNOME Shell, instala un puente opcional que no habilita automáticamente.
 - No oculta indicadores nativos ni cambia las preferencias de visibilidad de los paneles o IBus.
 
@@ -31,8 +29,6 @@ El instalador ya ejecuta comprobaciones de compilación Python y `uok doctor --s
 uok --help
 uok list
 uok doctor
-sudo visudo -cf /etc/sudoers.d/teclado-indicador-keyd
-systemctl is-active keyd
 ```
 
 En GNOME, el puente de activación utiliza el UUID `input-source-bridge@urownkeyboard`. No es necesario habilitarlo para usar los menús nativos. Si quieres probar la activación desde UOK en una versión candidata, cierra sesión y vuelve a entrar tras actualizar y habilítalo explícitamente desde el gestor de extensiones. UOK no fuerza la habilitación global de extensiones.
@@ -49,11 +45,9 @@ gnome-extensions list --enabled
 | --- | --- |
 | `~/.config/teclado-indicador/profiles/*.json` | Metadatos de perfiles UOK |
 | `~/.xkb/symbols/<id>` | Símbolos XKB importados |
-| `~/.config/teclado-indicador/keyd/*.conf` | Archivos keyd asociados |
 | `~/.config/teclado-indicador/current-profile.json` | Última configuración registrada |
 | `~/.config/autostart/teclado-indicador.desktop` | Autoinicio del indicador |
 | `~/.cache/urownkeyboard/indicator.log` | Salida y errores del iniciador |
-| `/etc/keyd/default.conf` | Configuración activa de keyd, modificada por el helper |
 | `/usr/share/X11/xkb/symbols/<id>` y reglas `evdev*` | Archivos de sistema registrados para GNOME Wayland |
 
 Si vas a probar cambios, respalda tus perfiles, `~/.xkb/`, las preferencias del panel y, en GNOME Wayland, el registro XKB de sistema **antes** de modificarlo.
@@ -79,16 +73,16 @@ El instalador crea `~/.local/bin/uok-indicator-start`. Inícialo manualmente des
 
 Evita borrar a mano entradas arbitrarias de `/usr/share/X11/xkb`; puedes inutilizar el registro usado por otras distribuciones.
 
-### `keyd` no aplica o deja remapeos
+### Instalaciones anteriores a la retirada del backend invasivo
 
-```bash
-uok show-keyd
-systemctl is-active keyd
-sudo journalctl -u keyd -n 80 --no-pager
-sudo cat /etc/keyd/default.conf
-```
+UOK ya no instala, ejecuta ni configura keyd. Los perfiles originales y sus
+archivos heredados se conservan; no se migran automáticamente reglas físicas.
+La actualización sin sudo no elimina componentes globales instalados por versiones
+anteriores. Si keyd se instaló exclusivamente para UOK, revisa primero las
+configuraciones de /etc/keyd y desactiva/desinstala el servicio manualmente.
+No elimines configuraciones ajenas. El helper y la regla sudoers de UOK antiguos
+pueden retirarse explícitamente tras comprobar que pertenecen a UOK.
 
-Al activar una fuente XKB normal, UOK intenta dejar una configuración keyd **neutral**; el servicio puede seguir activo. Si el archivo no es neutral, revisa las advertencias de `uok activate` y el helper.
 
 ### El registro XKB está dañado
 
@@ -107,7 +101,7 @@ Desde la carpeta del repositorio:
 ./uninstall.sh
 ```
 
-El desinstalador retira los binarios instalados, autoinicio, extensión GNOME local, helper y regla sudoers. **No borra las configuraciones importadas** de `~/.config/teclado-indicador/`. **No garantiza revertir** modificaciones de indicadores del escritorio, la configuración global de keyd ni los layouts XKB de sistema previamente registrados para GNOME Wayland.
+El desinstalador retira los binarios instalados, autoinicio y extensión GNOME local. **No borra las configuraciones importadas** de `~/.config/teclado-indicador/`. **No garantiza revertir** modificaciones de indicadores del escritorio, la configuración global de keyd ni los layouts XKB de sistema previamente registrados para GNOME Wayland.
 
 Antes de desinstalar, revisa `uok cleanup-wayland --dry-run`. El diagnóstico no retira archivos del sistema.
 
@@ -116,7 +110,7 @@ Antes de desinstalar, revisa `uok cleanup-wayland --dry-run`. El diagnóstico no
 ```bash
 uok list
 uok current
-uok show-keyd
+uok report
 uok doctor --system-only
 uok cleanup-wayland --dry-run
 ```
@@ -161,3 +155,5 @@ con el perfil base Dvorak, Colemak y Neo han mostrado discrepancias de Caps Lock
 en grupos de atajos compartidos; la verificación debe seguir rechazando los
 mapas que no reproducen los símbolos y modificadores previstos. No es un rechazo
 general de todas las configuraciones de esas dos referencias.
+
+Para renovar el indicador tras actualizar: `uok restart-indicator`. Si el menú sigue antiguo, cierra sesión y vuelve a entrar; `uok report` ejecuta el informe directamente sin depender del proceso del indicador.

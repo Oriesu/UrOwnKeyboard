@@ -44,7 +44,7 @@ def load_profiles():
 def crear_layout_visual(_):
     editor = HOME / ".local" / "bin" / "uok-layout-editor.py"
     if not editor.exists():
-        editor = Path(__file__).resolve().parent.parent / "uok-layout-editor.py"
+        editor = Path(_APP.__file__).resolve().with_name("uok-layout-editor.py") if _APP else Path(__file__).resolve().parent.parent / "uok-layout-editor.py"
     run(f'{shlex.quote(str(editor))} || notify-send "Keyboard" "Could not open layout editor"')
 
 def importar_configuracion(_):
@@ -62,19 +62,10 @@ def importar_configuracion(_):
             '|| true')
         if not xkb_file:
             return
-        keyd_file = sh('zenity --file-selection '
-            '--title="Selecciona keyd.conf opcional" '
-            '--filename="$HOME/" '
-            '|| true')
         dest_xkb = USER_XKB / layout_id
         dest_xkb.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(xkb_file, dest_xkb)
         profile = {"id": layout_id, "name": name, "xkb_file": str(dest_xkb)}
-        if keyd_file:
-            dest_keyd = KEYD_DIR / f"{layout_id}.conf"
-            dest_keyd.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(keyd_file, dest_keyd)
-            profile["keyd_conf"] = str(dest_keyd)
         profile_file = PROFILES / f"{layout_id}.json"
         profile_file.parent.mkdir(parents=True, exist_ok=True)
         profile_file.write_text(json.dumps(profile, indent=2, ensure_ascii=False))
@@ -99,7 +90,7 @@ def importar_configuracion(_):
         return
 
 def borrar_si_seguro(path_str):
-    delete_file_if_safe(path_str, extra_allowed_dirs=(USER_XKB, KEYD_DIR, XKB_DIR))
+    delete_file_if_safe(path_str, extra_allowed_dirs=(USER_XKB, XKB_DIR))
 
 def uok_profile_is_current(profile):
     if not profile or not CURRENT_PROFILE.exists():
@@ -118,10 +109,6 @@ def uok_safe_before_delete_profile(profile):
         return True
     if not uok_profile_is_current(profile):
         return True
-    # Primero apagar keyd si el perfil activo tenía keyd asociado.
-    if profile.get("keyd_conf"):
-        if not aplicar_keyd_off_sync():
-            return False
     # Luego cambiar a un XKB seguro.
     run_menu_cmd(["setxkbmap", "es"])
     # Y eliminar el marcador de perfil activo para que el arranque no intente reactivarlo.
@@ -172,7 +159,6 @@ def eliminar_configuracion(_):
     if not uok_safe_before_delete_profile(profile):
         return
     borrar_si_seguro(profile.get("xkb_file"))
-    borrar_si_seguro(profile.get("keyd_conf"))
     profile_file = Path(profile["_profile_file"]).resolve()
     if str(profile_file).startswith(str(PROFILES.resolve()) + "/") and profile_file.exists():
         profile_file.unlink()
@@ -225,14 +211,24 @@ def get_xkb_spec_actual():
     return layout
 
 def mostrar_distribucion_actual(_):
+    """Use our viewer for user layouts instead of the system-only gkbd registry."""
+    import sys
     try:
-        spec = get_xkb_spec_actual()
-        if not spec:
-            notify("Keyboard", "Could not detect the current layout")
-            return
-        run(f'gkbd-keyboard-display -l {shlex.quote(spec)} 'f'|| notify-send "Keyboard" "No se pudo abrir el visor para {spec}"')
-    except Exception:
-        notify("Keyboard", "Could not open the current layout viewer")
+        profile = get_current_profile()
+        editor = Path(_APP.__file__).resolve().with_name("uok-layout-editor.py") if _APP else Path(__file__).resolve().parent.parent / "uok-layout-editor.py"
+        if not editor.is_file():
+            raise ValueError("Visual editor not installed")
+        if profile and profile.get("type") == "imported-profile" and profile.get("id"):
+            args = ["--view-profile", profile["id"]]
+        else:
+            from uok_backends.source_utils import source_id_to_include
+            spec = get_xkb_spec_actual()
+            if not spec:
+                raise ValueError("Could not detect the current XKB layout")
+            args = ["--view-source", source_id_to_include(spec)]
+        subprocess.Popen([sys.executable, str(editor), *args], start_new_session=True)
+    except (OSError, ValueError) as exc:
+        notify("Keyboard", str(exc))
 
 def mostrar_texto(title, content):
     try:
@@ -268,6 +264,7 @@ def full_configuration_text():
             publications[position] = (None, f"Publication not verified: {exc}")
 
     section("CURRENT CONFIGURATION")
+    info.append("Report format: UOK v2")
     info.append(f"Session: {session.session_type() or 'unknown'}")
     wayland = is_gnome_wayland()
     if wayland:
@@ -289,7 +286,7 @@ def full_configuration_text():
         else:
             info.append("setxkbmap -query (X11 properties; may differ from a custom loaded keymap):")
             try:
-                info.append(sh("setxkbmap -query"))
+                info.append(subprocess.check_output(["setxkbmap", "-query"], text=True, timeout=5).strip())
             except Exception:
                 info.append("Could not read setxkbmap -query.")
 
@@ -341,17 +338,13 @@ def full_configuration_text():
         if profile.get("shortcut_drafts"):
             section("SHORTCUT DRAFTS (local simulation only)")
             info.append(json.dumps(profile["shortcut_drafts"], ensure_ascii=False, indent=2))
-        section("LEGACY KEYD CONFIGURATION (saved, not proof of activation)")
-        if profile.get("keyd_conf"):
-            file_content(profile["keyd_conf"])
-        else:
-            info.append("No associated keyd.conf. Native UOK shortcut plans do not require keyd.")
     return "\n".join(info).lstrip() + "\n"
 
 
 def mostrar_configuracion_completa(_):
     try:
         mostrar_texto("Full configuration", full_configuration_text())
+        mostrar_distribucion_actual(None)
     except Exception:
         notify("Keyboard", "Could not show the full configuration")
 

@@ -30,17 +30,12 @@ copy_file teclado-indicador.py
 copy_file uok-layout-editor.py
 copy_file uok_xkb_symbols.py
 copy_file uok_xkb_sources.py
-copy_dir helpers
 copy_dir uok_backends
 copy_dir gnome-extension
 copy_dir docs
 find "$PKG_DIR" -type f -name "*.py" -exec python3 -m py_compile {} \;
 bash -n "$PKG_DIR/install.sh"
 bash -n "$PKG_DIR/uninstall.sh"
-if [ -f "$PKG_DIR/helpers/keyd-aplicar-conf" ]; then
-    bash -n "$PKG_DIR/helpers/keyd-aplicar-conf"
-    chmod +x "$PKG_DIR/helpers/keyd-aplicar-conf"
-fi
 chmod +x "$PKG_DIR/install.sh"
 chmod +x "$PKG_DIR/uninstall.sh"
 chmod +x "$PKG_DIR/uok"

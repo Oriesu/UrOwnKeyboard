@@ -54,3 +54,35 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             u.deploy(ROOT, self.home)
         self.assertFalse((self.home / "other").exists())
+
+    def test_restart_targets_only_current_session_indicator(self):
+        proc = self.home / "proc"
+        proc.mkdir()
+        target = self.home / u.BIN / "teclado-indicador.py"
+        for pid, cmd, display in [
+            (101, ["/usr/bin/python3", str(target)], ":1"),
+            (102, ["/usr/bin/python3", str(target)], ":2"),
+            (103, ["/usr/bin/python3", "/tmp/teclado-indicador.py"], ":1"),
+            (104, ["/usr/bin/python3", str(target), "extra"], ":1"),
+            (105, ["/bin/bash", str(target)], ":1"),
+        ]:
+            entry = proc / str(pid)
+            entry.mkdir()
+            (entry / "cmdline").write_bytes(("\0".join(cmd) + "\0").encode())
+            (entry / "environ").write_bytes(f"DISPLAY={display}\0".encode())
+        self.assertEqual(set(u.indicator_pids(self.home, proc, {"DISPLAY": ":1"})), {101, 104})
+
+    def test_removed_backend_file_only_if_owned(self):
+        import json
+        old = self.home / u.BIN / "uok_backends/keyd.py"
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b"old packaged backend")
+        manifest = self.home / u.STATE / "files.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(json.dumps({str(u.BIN / "uok_backends/keyd.py"): u.digest(old.read_bytes())}))
+        preserved = self.home / ".config/teclado-indicador/keyd/legacy.conf"
+        preserved.parent.mkdir(parents=True)
+        preserved.write_text("legacy user data")
+        u.deploy(ROOT, self.home)
+        self.assertFalse(old.exists())
+        self.assertEqual(preserved.read_text(), "legacy user data")

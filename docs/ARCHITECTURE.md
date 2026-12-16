@@ -11,21 +11,20 @@
 | --- | --- |
 | `uok` | CLI, importación, activación, limpieza de registros Wayland, diagnósticos |
 | `teclado-indicador.py` | Indicador GTK/AppIndicator, menú, selección y actualización de perfiles |
-| `uok-layout-editor.py` | Edición visual XKB y reglas de keyd; exportación/importación |
+| `uok-layout-editor.py` | Edición visual XKB y atajos UOK; exportación/importación |
 | `uok_xkb_symbols.py`, `uok_xkb_sources.py` | Utilidades XKB y lectura de fuentes |
 | `uok_backends/profile_store.py` | Identificadores, persistencia y duplicados de perfiles |
 | `uok_backends/system_sources.py` | Fuentes de escritorio GNOME, KDE, XFCE, LXQt e IBus |
 | `uok_backends/system_xkb_install.py` | Verificación de registros XKB existentes y fuentes GNOME Wayland |
 | `uok_backends/gnome_wayland.py`, `overrides.py` | Selección GNOME Wayland e integración con el indicador |
 | `uok_backends/{kde,xfce,mate,cinnamon,lxqt}.py` | Adaptadores X11 y apertura de ajustes nativos |
-| `uok_backends/keyd.py`, `helpers/keyd-aplicar-conf` | Aplicación y neutralización de keyd |
 | `gnome-extension/` | Puente opcional para procesar solicitudes de fuente, sin modificar indicadores |
 | `install.sh`, `uninstall.sh`, `make-release.sh` | Instalación, desinstalación y empaquetado |
 
 ## Flujo de datos
 
 1. **Importar:** `uok import` copia símbolos XKB a `~/.xkb/symbols`, valida la compilación y guarda el JSON en `~/.config/teclado-indicador/profiles`.
-2. **Activar en X11:** si procede, se aplica un archivo keyd; luego se ejecuta XKB. Los fallos keyd no impiden necesariamente aplicar XKB.
+2. **Activar en X11:** se ejecuta XKB sin remapeos externos.
 3. **Activar en GNOME Wayland:** La activación de perfiles personalizados queda bloqueada hasta implementar un backend XKB de usuario.
 4. **Estado visible:** `current-profile.json` almacena la selección registrada y el indicador filtra fuentes técnicas duplicadas de UOK.
 5. **Eliminar:** UOK conserva el perfil cuando detecta recursos globales o referencias GNOME que impedirían un borrado seguro.
@@ -34,7 +33,7 @@ La extensión GNOME Shell observa `~/.config/teclado-indicador/gnome-wayland-sou
 
 ## Privilegios y alcance
 
-El helper `/usr/local/sbin/keyd-aplicar-conf` se ejecuta como administrador mediante una regla sudoers específica. Modifica `/etc/keyd/default.conf` y recarga/reinicia keyd. El backend de registro XKB global para GNOME Wayland está bloqueado en esta rama.
+El backend de registro XKB global para GNOME Wayland está bloqueado en esta rama. No se usa un helper privilegiado para remapeos.
 
 Los adaptadores ya no modifican archivos del panel ni preferencias de visibilidad de IBus.
 
@@ -45,7 +44,7 @@ Verificaciones estáticas, ejecutadas desde la raíz del repositorio:
 ```bash
 python3 -m py_compile uok teclado-indicador.py uok-layout-editor.py uok_xkb_symbols.py uok_xkb_sources.py
 find uok_backends -type f -name '*.py' -exec python3 -m py_compile {} \;
-bash -n install.sh uninstall.sh make-release.sh helpers/keyd-aplicar-conf
+bash -n install.sh uninstall.sh make-release.sh
 python3 uok --help
 ```
 

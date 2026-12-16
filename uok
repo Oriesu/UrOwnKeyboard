@@ -31,12 +31,11 @@ from uok_backends.source_utils import source_id_to_include
 HOME = Path.home()
 CONFIG = HOME / ".config" / "teclado-indicador"
 PROFILES = CONFIG / "profiles"
-KEYD_DIR = CONFIG / "keyd"
 XKB_DIR = CONFIG / "xkb"
 USER_XKB = HOME / ".xkb" / "symbols"
 CURRENT_PROFILE = CONFIG / "current-profile.json"
 
-for d in [CONFIG, PROFILES, KEYD_DIR, XKB_DIR, USER_XKB]:
+for d in [CONFIG, PROFILES, XKB_DIR, USER_XKB]:
     d.mkdir(parents=True, exist_ok=True)
 
 def refresh_graphical_indicator():
@@ -54,7 +53,6 @@ def refresh_graphical_indicator():
 def ensure_dirs():
     CONFIG.mkdir(parents=True, exist_ok=True)
     PROFILES.mkdir(parents=True, exist_ok=True)
-    KEYD_DIR.mkdir(parents=True, exist_ok=True)
     XKB_DIR.mkdir(parents=True, exist_ok=True)
     USER_XKB.mkdir(parents=True, exist_ok=True)
 
@@ -77,17 +75,6 @@ def apply_xkb(layout_id):
         f'| xkbcomp -I"{HOME}/.xkb" -w 0 - "$DISPLAY"')
     return subprocess.run(["bash", "-lc", cmd],text=True)
 
-def apply_keyd(keyd_conf):
-    helper = "/usr/local/sbin/keyd-aplicar-conf"
-    cmd = ["sudo", "-n", helper]
-    if keyd_conf:
-        cmd.append(str(keyd_conf))
-    else:
-        cmd.append("--off")
-    try:
-        return subprocess.run(cmd,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=12)
-    except subprocess.TimeoutExpired as exc:
-        return subprocess.CompletedProcess(cmd,124,exc.stdout or "","Timed out applying keyd.conf. XKB can continue, but keyd was not applied.")
 
 LAYOUT_LABELS = {"es":"Spanish","de":"German","us":"US English","gb":"UK English","fr":"French","it":"Italiano","pt":"Portuguese","br":"Portuguese (Brazil)"}
 
@@ -160,7 +147,6 @@ def activate_system_source(source):
     label = source["name"]
     if source_type != "xkb":
         raise SystemExit(f"UOK CLI sólo puede activar fuentes XKB del sistema por ahora: {source_type}:{source_id}")
-    keyd_warning = ""
     if is_gnome_wayland():
         result = activate_gnome_source_id(source_id)
         if not result.ok:
@@ -169,24 +155,19 @@ def activate_system_source(source):
         print(f"Active system source: {label} ({source_id})")
         return
     else:
-        keyd_result = apply_keyd("")
-        if keyd_result.returncode != 0:
-            keyd_warning = "WARNING: keyd could not be disabled. Previous keyd remaps may remain."
         result = setxkbmap_apply_source(source_type, source_id)
         if result.returncode != 0:
             raise SystemExit("No se pudo activar la fuente XKB del sistema.\n\n" + ((result.stderr or result.stdout or "").strip()))
         desktop = os.environ.get("XDG_CURRENT_DESKTOP", "x11") or "x11"
-    current = {"type":"gnome-source","name":label,"source_type":source_type,"source_id":source_id,"desktop":desktop,"keyd_conf":None}
+    current = {"type":"gnome-source","name":label,"source_type":source_type,"source_id":source_id,"desktop":desktop}
     CURRENT_PROFILE.write_text(json.dumps(current, indent=2, ensure_ascii=False))
     print(f"Active system source: {label} ({source_id})")
-    if keyd_warning:
-        print(keyd_warning, file=sys.stderr)
 
 def delete_file_if_safe(path_str):
     if not path_str:
         return
     path = Path(path_str).expanduser().resolve()
-    allowed_dirs = [USER_XKB.resolve(),KEYD_DIR.resolve(),XKB_DIR.resolve(),PROFILES.resolve()]
+    allowed_dirs = [USER_XKB.resolve(),XKB_DIR.resolve(),PROFILES.resolve()]
     allowed = any(str(path).startswith(str(directory) + "/") or path == directory
         for directory in allowed_dirs)
     if allowed and path.exists() and path.is_file():
@@ -221,18 +202,15 @@ def cmd_list(_args):
             active = profile.get("id") == current_id or (source is not None and current_source == source[1:])
             marker = "* " if active else "  "
             shortcut_mark = " + shortcuts" if "shortcuts" in profile and not profile.get("state_probe") else ""
-            keyd_mark = " + keyd" if profile.get("keyd_conf") else ""
             wayland_mark = " + wayland" if profile.get("wayland_ready") or profile.get("system_xkb_id") else ""
             try:
                 published = user_xkb.published_source_id(profile)
                 publication_mark = f" + user-xkb ({published})" if published else ""
                 if source is not None:
                     publication_mark += " [configured native source]"
-                    if profile.get("keyd_conf"):
-                        publication_mark += " [keyd not applied by native selection]"
             except (user_xkb.PublicationError, OSError):
                 publication_mark = " [user XKB state unknown]"
-            print(f"{marker}{profile.get('id')} — {profile.get('name')}{keyd_mark}{wayland_mark}{publication_mark}{shortcut_mark}")
+            print(f"{marker}{profile.get('id')} — {profile.get('name')}{wayland_mark}{publication_mark}{shortcut_mark}")
     else:
         print("UOK profiles: none imported.")
 
@@ -241,11 +219,6 @@ def cmd_import(args):
     xkb_file = Path(args.xkb).expanduser().resolve()
     if not xkb_file.exists():
         raise SystemExit(f"XKB file does not exist: {xkb_file}")
-    keyd_file = None
-    if args.keyd:
-        keyd_file = Path(args.keyd).expanduser().resolve()
-        if not keyd_file.exists():
-            raise SystemExit(f"keyd file does not exist: {keyd_file}")
     options = getattr(args, "shortcuts", None)
     if options:
         from uok_backends import bindings
@@ -253,7 +226,7 @@ def cmd_import(args):
             live, drafts = bindings.project(bindings.parse_json(Path(options).read_text(encoding="utf-8")))
         except (ValueError, OSError) as exc:
             raise SystemExit(str(exc))
-    duplicate = find_duplicate(xkb_file, keyd_file)
+    duplicate = find_duplicate(xkb_file)
     if duplicate:
         if options:
             raise SystemExit("Ya existe esta distribución. Edita sus atajos en " + duplicate["name"])
@@ -268,20 +241,13 @@ def cmd_import(args):
             raise SystemExit(str(exc))
     dest_xkb = USER_XKB / layout_id
     shutil.copyfile(xkb_file, dest_xkb)
-    dest_keyd = None
-    if keyd_file:
-        dest_keyd = KEYD_DIR / f"{layout_id}.conf"
-        shutil.copyfile(keyd_file, dest_keyd)
     ok, error = validate_xkb(layout_id)
     if not ok:
         delete_file_if_safe(str(dest_xkb))
-        delete_file_if_safe(str(dest_keyd) if dest_keyd else None)
         raise SystemExit("The XKB file was copied temporarily, but it does not compile with XKB.\n"
             "The configuration was not saved.\n\n"
             f"Details:\n{error}")
     profile = {"type":"imported-profile","id":layout_id,"name":name,"xkb_file":str(dest_xkb)}
-    if dest_keyd:
-        profile["keyd_conf"] = str(dest_keyd)
     if options:
         if live["bindings"] or live["reference"] != "original":
             profile["shortcuts"] = live
@@ -294,11 +260,10 @@ def cmd_import(args):
         return
     if is_gnome_wayland():
         print("Profile saved locally. Use uok publish " + layout_id + " to test user XKB publication.")
-    suffix = " with keyd" if dest_keyd else ""
     if layout_id != base_id:
-        print(f"Configuration imported as: {layout_id}{suffix}")
+        print(f"Configuration imported as: {layout_id}")
     else:
-        print(f"Configuration imported: {layout_id}{suffix}")
+        print(f"Configuration imported: {layout_id}")
     refresh_graphical_indicator()
 
 def cmd_activate(args):
@@ -319,8 +284,6 @@ def cmd_activate(args):
         raise SystemExit("This profile has shortcuts; no compatible shortcut backend is available in this session.")
     if profile.get("shortcut_probe") and not is_gnome_wayland():
         raise SystemExit("Shortcut probe activation is only supported through GNOME's published XKB source.")
-    keyd_conf = profile.get("keyd_conf")
-    keyd_warning = ""
 
     if is_gnome_wayland():
         result = activate_profile_gnome_wayland(profile)
@@ -328,28 +291,16 @@ def cmd_activate(args):
             details = ("\n\n" + result.details) if result.details else ""
             raise SystemExit(result.message + details)
         print(f"Active configuration: {profile['name']} ({result.message})")
-        if keyd_conf:
-            print("Note: associated keyd remaps were not applied in GNOME Wayland.", file=sys.stderr)
         return
 
-    # keyd es opcional. Si falla, avisamos pero no bloqueamos XKB.
-    # Esto evita que un problema del daemon keyd impida activar el teclado creado.
-    result = apply_keyd(keyd_conf)
-    if result.returncode != 0:
-        keyd_warning = "WARNING: keyd could not be applied. XKB was activated, but the physical keyd shortcuts/remaps were not."
-    subprocess.run(["sleep", "0.4"], text=True)
     # Apply XKB last, using xkbcomp. This is the method that works manually.
     result = apply_xkb(layout_id)
     if result.returncode != 0:
         raise SystemExit("Could not apply the XKB layout.")
     current = dict(profile)
     current["type"] = "imported-profile"
-    if keyd_warning:
-        current["keyd_warning"] = keyd_warning
     CURRENT_PROFILE.write_text(json.dumps(current, indent=2, ensure_ascii=False))
     print(f"Active configuration: {profile['name']}")
-    if keyd_warning:
-        print(keyd_warning, file=sys.stderr)
 
 def cmd_create_shortcut_probe(args):
     """Create a separate local profile, without copying keyd or activating it."""
@@ -527,7 +478,6 @@ def cmd_delete(args):
             raise SystemExit(f"Deletion blocked; local profile preserved: {cleanup.message}\n{cleanup.details or ''}")
 
     delete_file_if_safe(profile.get("xkb_file"))
-    delete_file_if_safe(profile.get("keyd_conf"))
     delete_file_if_safe(profile.get("_profile_file"))
     if CURRENT_PROFILE.exists():
         try:
@@ -562,7 +512,7 @@ def cmd_cleanup_wayland(args):
     for system_id in ids:
         detail = "; ".join(reasons.get(system_id, []))
         suffix = f" — {detail}" if detail else ""
-        print(f"  - {system_id}{suffix}")
+        print(f"  - {system_id}")
     print()
 
     if getattr(args, "dry_run", False):
@@ -586,57 +536,37 @@ def cmd_current(_args):
         return
     print(CURRENT_PROFILE.read_text())
 
-def cmd_show_keyd(_args):
-    if is_gnome_wayland():
-        print("UOK does not apply keyd profiles in GNOME Wayland.")
-        return
-    if not CURRENT_PROFILE.exists():
-        print("No active configuration registered by UrOwnKeyboard.")
-        return
-    profile = json.loads(CURRENT_PROFILE.read_text())
-    keyd_conf = profile.get("keyd_conf")
-    if not keyd_conf:
-        print("The active configuration has no associated keyd.conf.")
-        return
-    path = Path(keyd_conf).expanduser()
-    if not path.exists():
-        print(f"The active configuration references a missing keyd.conf: {path}")
-        return
-    print(path.read_text())
 
 def cmd_restore(_args):
     if is_gnome_wayland():
-        print("GNOME owns the input source; no saved map or keyd state was restored.")
+        print("GNOME owns the input source; no saved map was restored.")
         return
-    ensure_dirs()
     if not CURRENT_PROFILE.exists():
-        result = apply_keyd("")
-        if result.returncode == 0:
-            print("No active UrOwnKeyboard profile. keyd disabled.")
-            return
-        raise SystemExit("No active UrOwnKeyboard profile, but keyd could not be disabled.")
+        print("No active UrOwnKeyboard profile.")
+        return
     try:
         profile = json.loads(CURRENT_PROFILE.read_text())
-    except Exception:
-        apply_keyd("")
-        raise SystemExit("Invalid current profile file. keyd disabled.")
-    profile_type = profile.get("type")
-    if profile_type == "imported-profile":
-        profile_id = profile.get("id")
-        if not profile_id:
-            apply_keyd("")
-            raise SystemExit("Invalid imported profile. keyd disabled.")
+    except (OSError, ValueError):
+        raise SystemExit("Invalid current profile file.")
+    if profile.get("type") == "imported-profile":
+        if not profile.get("id"):
+            raise SystemExit("Invalid imported profile.")
+        return cmd_activate(argparse.Namespace(profile=profile["id"]))
+    print("Regular input source left unchanged.")
 
-        class Args:
-            pass
-        args = Args()
-        args.profile = profile_id
-        return cmd_activate(args)
-    result = apply_keyd("")
-    if result.returncode == 0:
-        print("Regular input source restored. keyd disabled.")
-        return
-    raise SystemExit("Regular input source restored, but keyd could not be disabled.")
+def cmd_report(_args):
+    from uok_backends import profiles
+    profiles.PROFILES = PROFILES
+    profiles.CURRENT_PROFILE = CURRENT_PROFILE
+    print(profiles.full_configuration_text(), end="")
+
+
+def cmd_restart_indicator(_args):
+    from uok_backends.update import restart_indicator
+    try:
+        restart_indicator(HOME)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise SystemExit(str(exc))
 
 def cmd_editor(_args):
     import os
@@ -801,8 +731,7 @@ def cmd_doctor(args):
         checks = [("XDG_CURRENT_DESKTOP", ["bash", "-lc", "printf '%s' \"$XDG_CURRENT_DESKTOP\""]),
             ("DESKTOP_SESSION", ["bash", "-lc", "printf '%s' \"$DESKTOP_SESSION\""]),("XDG_SESSION_TYPE", ["bash", "-lc", "printf '%s' \"$XDG_SESSION_TYPE\""]),
             ("GNOME sources", ["gsettings", "get", "org.gnome.desktop.input-sources", "sources"]),
-            ("GNOME current", ["gsettings", "get", "org.gnome.desktop.input-sources", "current"]),("IBus engine", ["ibus", "engine"]),
-            ("keyd service", ["systemctl", "is-active", "keyd"])]
+            ("GNOME current", ["gsettings", "get", "org.gnome.desktop.input-sources", "current"]),("IBus engine", ["ibus", "engine"])]
         for label, cmd in checks:
             result = run_capture(cmd)
             if result is None:
@@ -835,11 +764,11 @@ def cmd_doctor(args):
 def main():
     parser = argparse.ArgumentParser(
         prog="uok",
-        description="UrOwnKeyboard: portable XKB + keyd configuration manager",
+        description="UrOwnKeyboard: portable XKB configuration manager",
         epilog="""Examples:
   uok list
   uok import --name "My keyboard" --xkb ./my_keyboard
-  uok import --name "My keyboard" --xkb ./my_keyboard --keyd ./my_keyboard.keyd.conf
+  uok import --name "My keyboard" --xkb ./my_keyboard
   uok activate my_keyboard
   uok publish my_keyboard
   uok unpublish my_keyboard
@@ -847,7 +776,6 @@ def main():
   uok delete my_keyboard
   uok cleanup-wayland --dry-run
   uok current
-  uok show-keyd
   uok restore
 Command-specific help:
   uok import -h
@@ -862,7 +790,6 @@ Command-specific help:
     p = sub.add_parser("import", help="Import a configuration")
     p.add_argument("--name", required=True, help="Visible configuration name")
     p.add_argument("--xkb", required=True, help="XKB file / symbols")
-    p.add_argument("--keyd", help="keyd file.conf opcional")
     p.add_argument("--shortcuts", help="Atajos del nuevo perfil (JSON)")
     p.add_argument("--print-id", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_import)
@@ -917,13 +844,15 @@ Command-specific help:
     p.set_defaults(func=cmd_cleanup_wayland)
     p = sub.add_parser("current", help="Show the registered active configuration")
     p.set_defaults(func=cmd_current)
-    p = sub.add_parser("show-keyd", help="Show the keyd.conf associated with the active configuration")
-    p.set_defaults(func=cmd_show_keyd)
+    p = sub.add_parser("report", help="Show the full read-only configuration report")
+    p.set_defaults(func=cmd_report)
+    p = sub.add_parser("restart-indicator", help="Restart only the UOK indicator in this session")
+    p.set_defaults(func=cmd_restart_indicator)
     p = sub.add_parser("restore", help="Restore the last active UrOwnKeyboard configuration")
     p.set_defaults(func=cmd_restore)
     p = sub.add_parser("editor",help="Open the visual keyboard layout editor")
     p.set_defaults(func=cmd_editor)
-    p = sub.add_parser("doctor", help="Diagnose XKB, GNOME, IBus and keyd state")
+    p = sub.add_parser("doctor", help="Diagnose XKB, GNOME, and IBus state")
     p.add_argument("--system-only",action="store_true",help="Only check global XKB registry/keymap health")
     p.add_argument("--no-fail",action="store_true",help="Print problems but return success")
     p.set_defaults(func=cmd_doctor)

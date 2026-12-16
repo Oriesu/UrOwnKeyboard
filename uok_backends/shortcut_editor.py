@@ -5,7 +5,7 @@ from pathlib import Path
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk
-from . import bindings as b, profile_store, user_xkb, physical_keys
+from . import bindings as b, profile_store, user_xkb, physical_keys, keyboard_zoom
 
 
 def button(label, fn):
@@ -97,12 +97,19 @@ class ShortcutPanel(Gtk.Box):
         self.notebook.append_page(actions, Gtk.Label(label="Acciones"))
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
-        keyboard = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=4)
+        keyboard = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=8)
         self.mods = [Gtk.ToggleButton(label=name) for name in ("Ctrl", "Alt", "Super", "Shift", "AltGr")]
         self.mods[0].set_active(True)
-        keyboard.add(row(*self.mods, button("Restablecer capa…", self.reset_selected_layer)))
+        controls = row(*self.mods, button("Restablecer capa…", self.reset_selected_layer))
+        self.zoom = keyboard_zoom.KeyboardZoom(self.redraw_geometry)
+        controls.pack_end(self.zoom.controls, False, False, 0)
+        page.pack_start(controls, False, False, 0)
+        page.pack_start(scroll, True, True, 0)
+        self.zoom.bind(scroll)
         self.key_grid = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        keyboard.add(self.key_grid)
+        self.key_grid.set_halign(Gtk.Align.CENTER)
+        keyboard.pack_start(self.key_grid, False, False, 0)
         self.keys = {}
         advertised = physical_keys.hardware_positions() if functions is None or keypad is None else None
         self.original_symbols = original_symbols or {}
@@ -112,10 +119,10 @@ class ShortcutPanel(Gtk.Box):
                            geometry=geometry)
         for mod in self.mods:
             mod.connect("toggled", self.refresh)
-        keyboard.add(Gtk.Label(label="Tecla física · nivel XKB original (nominal) · salida prevista · * personalizada",
+        keyboard.add(Gtk.Label(label="Tecla física · salida prevista · * personalizada",
                                wrap=True))
         scroll.add(keyboard)
-        self.notebook.append_page(scroll, Gtk.Label(label="Teclado físico"))
+        self.notebook.append_page(page, Gtk.Label(label="Teclado físico"))
         tools = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=8)
         tools.pack_start(row(button("Importar…", lambda: self.file(False)),
                              button("Exportar…", lambda: self.file(True)),
@@ -125,6 +132,10 @@ class ShortcutPanel(Gtk.Box):
         self.status = Gtk.Label(xalign=0, ellipsize=3)
         self.pack_start(self.status, False, False, 0)
         self.refresh()
+
+    def redraw_geometry(self):
+        self.set_positions(self.positions, functions=self.functions, keypad=self.keypad,
+                           original_symbols=self.original_symbols, geometry=self.geometry)
 
     def set_positions(self, positions, refresh=True, *, functions=None, keypad=None,
                       original_symbols=None, geometry=None):
@@ -140,32 +151,34 @@ class ShortcutPanel(Gtk.Box):
             child.destroy()
         self.keys.clear()
         self.key_names = {}
-        def key_button(name):
+        def key_button(name, width=1, height=1):
             alias = physical_keys.shortcut_label(name)
             key = button(alias, lambda k=alias: self.choose(self.physical(k)))
+            self.zoom.style(key, 55 * width, 48 * height)
             self.keys[alias] = key
             self.key_names[alias] = name
             return key
         for i in range(0, len(self.functions), 12):
-            line = Gtk.Box(spacing=4, homogeneous=True)
+            line = Gtk.Box(spacing=self.zoom.px(4), homogeneous=True)
             for name, _, _ in self.functions[i:i + 12]:
                 line.add(key_button(name))
+            line.set_halign(Gtk.Align.START)
             self.key_grid.add(line)
-        body = Gtk.Box(spacing=12)
+        body = Gtk.Box(spacing=self.zoom.px(12))
         alpha = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         for names in physical_keys.rows(self.positions, self.geometry):
             if not names:
                 continue
-            line = Gtk.Box(spacing=4, homogeneous=True)
+            line = Gtk.Box(spacing=self.zoom.px(4), homogeneous=True)
             for name in names:
                 line.add(key_button(name))
             alpha.add(line)
-        body.pack_start(alpha, True, True, 0)
+        body.pack_start(alpha, False, False, 0)
         if self.keypad:
             pad = Gtk.Grid(column_spacing=4, row_spacing=4, column_homogeneous=True,
                            row_homogeneous=True)
             for name, _, col, y, width, height in physical_keys.KEYPAD:
-                pad.attach(key_button(name), col, y, width, height)
+                pad.attach(key_button(name, width, height), col, y, width, height)
             body.pack_start(pad, False, False, 0)
         self.key_grid.add(body)
         self.key_grid.show_all()
@@ -358,8 +371,8 @@ class ShortcutPanel(Gtk.Box):
                      else "…" if val else compact(original))
             suffix = "*" if src in self.data["rules"] else ""
             if src in drafts:
-                suffix += " · local"
-            key.set_label(physical_keys.shortcut_display(name) + "\n" + compact(original) + "\n" + label + suffix)
+                suffix += "†"
+            key.set_label(physical_keys.shortcut_display(name) + "\n" + label + suffix)
             key.set_tooltip_text(src + " → " + b.describe(val or "Original")
                                  + "\nNivel XKB original (nominal): " + (original or "no disponible")
                                  + ("\nSolo simulación local" if src in drafts else ""))

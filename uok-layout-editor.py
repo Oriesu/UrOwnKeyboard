@@ -25,12 +25,12 @@ from uok_xkb_sources import load_xkb_sources, source_id_to_include, layout_label
 from uok_backends.session import desktop_text, is_gnome_wayland
 from uok_backends import profile_store, profile_inventory, user_xkb, shortcut_editor, physical_keys
 from uok_xkb_sources import include_to_source_id
+from uok_backends import layout_preview, keyboard_zoom, gnome_wayland
 
 HOME = Path.home()
 CONFIG = HOME / ".config" / "teclado-indicador"
 CURRENT_PROFILE = CONFIG / "current-profile.json"
 USER_XKB = HOME / ".xkb" / "symbols"
-KEYD_DIR = CONFIG / "keyd"
 
 def uok_editor_mate_layouts_from_gsettings():
     desktop = desktop_text()
@@ -115,18 +115,6 @@ def layout_rows(positions, geometry="iso"):
             for row, (before, after) in zip(physical_keys.rows(positions, geometry), frames)] + [_BOTTOM_ROW]
 
 
-KEYD_SOURCE_MODIFIERS = [("Ctrl","control","C"),("Alt","alt","A"),("Shift","shift","S"),("Super","meta","M"),("AltGr","altgr","G")]
-
-KEYD_MODIFIER_KEYCODES = {"LCTL","RCTL","LALT","RALT","LFSH","RTSH","LWIN","RWIN"}
-
-KEYD_KEY_NAMES = {"ESC":"esc","TLDE":"grave","AE01":"1","AE02":"2","AE03":"3","AE04":"4","AE05":"5","AE06":"6","AE07":"7","AE08":"8","AE09":"9","AE10":"0",
-    "AE11":"minus","AE12":"equal","BKSP":"backspace","TAB":"tab","AD01":"q","AD02":"w","AD03":"e","AD04":"r","AD05":"t","AD06":"y","AD07":"u","AD08":"i",
-    "AD09":"o","AD10":"p","AD11":"leftbrace","AD12":"rightbrace","RTRN":"enter","CAPS":"capslock","AC01":"a","AC02":"s","AC03":"d","AC04":"f","AC05":"g",
-    "AC06":"h","AC07":"j","AC08":"k","AC09":"l","AC10":"semicolon","AC11":"apostrophe","BKSL":"backslash","LSGT":"102nd","AB01":"z","AB02":"x","AB03":"c",
-    "AB04":"v","AB05":"b","AB06":"n","AB07":"m","AB08":"comma","AB09":"dot","AB10":"slash","SPCE":"space","MENU":"compose","FK01":"f1","FK02":"f2","FK03":"f3",
-    "FK04":"f4","FK05":"f5","FK06":"f6","FK07":"f7","FK08":"f8","FK09":"f9","FK10":"f10","FK11":"f11","FK12":"f12","FK13":"f13","FK14":"f14","FK15":"f15",
-    "FK16":"f16","FK17":"f17","FK18":"f18","FK19":"f19","FK20":"f20","FK21":"f21","FK22":"f22","FK23":"f23","FK24":"f24"}
-
 def uok_editor_is_mate_desktop():
     return "mate" in desktop_text()
 
@@ -183,16 +171,7 @@ def uok_editor_system_source_rows():
     return [{"id": source["id"],"label":source["label"],"display":f'{source["label"]} — sistema',"kind":source["kind"]}
         for source in uok_editor_mate_system_sources()]
 
-def keyd_name_for_code(code):
-    if code in KEYD_KEY_NAMES:
-        return KEYD_KEY_NAMES[code]
-    m = re.fullmatch(r"FK(\d{2})", code or "")
-    if m:
-        return f"f{int(m.group(1))}"
-    return (code or "").lower()
 
-def keyd_escape_comment_text(text):
-    return (text or "").replace("\n", " ").strip()
 
 KEY_BLOCK_RE = re.compile(r"key\s+<([^>]+)>\s*\{(.*?)\};", re.S)
 KEY_SYMBOLS_RE = re.compile(r"\[([^\]]*)\]", re.S)
@@ -204,11 +183,22 @@ def run(cmd):
         return subprocess.CompletedProcess(cmd, 127, "", str(e))
 
 def load_current_profile():
+    if is_gnome_wayland():
+        source = gnome_wayland.current_source()
+        if not source:
+            return None
+        for profile in profile_store.load_profiles(CONFIG / "profiles"):
+            try:
+                if source == ("xkb", user_xkb.published_source_id(profile)):
+                    return dict(profile, type="imported-profile")
+            except (OSError, ValueError, user_xkb.PublicationError):
+                continue
+        return {"type": "gnome-source", "source_type": source[0], "source_id": source[1]}
     if not CURRENT_PROFILE.exists():
         return None
     try:
         return json.loads(CURRENT_PROFILE.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, ValueError):
         return None
 
 def parse_include_name(include_name):
@@ -315,20 +305,10 @@ def setxkbmap_query_include():
     return f"{layout}({variant})" if variant else layout
 
 def xkb_dump_from_include(include_name):
-    layout, variant = parse_include_name(include_name)
-    if not layout:
+    try:
+        return layout_preview.compile_layout(include_name)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return ""
-    cmd = ["setxkbmap",f"-I{HOME / '.xkb'}","-layout",layout]
-    if variant:
-        cmd.extend(["-variant", variant])
-    cmd.append("-print")
-    printed = run(cmd)
-    if printed.returncode != 0:
-        return ""
-    compiled = subprocess.run(["xkbcomp", f"-I{HOME / '.xkb'}", "-xkb", "-", "-"],input=printed.stdout,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-    if compiled.returncode == 0:
-        return compiled.stdout
-    return ""
 
 def current_display_symbols_text():
     display = os.environ.get("DISPLAY")
@@ -350,6 +330,8 @@ def active_base_include():
             include = source_id_to_include(profile.get("source_id", ""))
             if include:
                 return include
+    if is_gnome_wayland():
+        return "es"  # initial editable fallback, not an assertion of the active source
     xkb_group_include = active_xkb_group_include()
     if xkb_group_include:
         return xkb_group_include
@@ -370,20 +352,10 @@ def current_symbols_text():
     # El archivo del perfil puede ser sólo un wrapper con include "...";
     # para editar necesitamos el mapa resuelto completo.
     if profile and profile.get("type") == "imported-profile":
-        profile_id = profile.get("id", "")
-        # En GNOME Wayland el perfil visible UOK se implementa como una fuente
-        # técnica del sistema. Para mostrar la imagen/teclas reales, probar ese
-        # ID primero; si no existe, caer al perfil y finalmente al archivo XKB.
-        for include in (profile.get("system_xkb_id"), profile_id):
-            if include:
-                text = xkb_dump_from_include(include)
-                if text:
-                    return text
-        xkb_file = profile.get("xkb_file")
-        if xkb_file:
-            path = Path(xkb_file).expanduser()
-            if path.exists():
-                return path.read_text(encoding="utf-8")
+        try:
+            return layout_preview.compile_profile(profile)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return ""
     # 2. Fuente GNOME seleccionada desde el menú de UrOwnKeyboard.
     # Esto es más fiable que XkbGetState en GNOME, porque el grupo XKB puede seguir
     # apareciendo como 0 aunque el teclado real haya cambiado.
@@ -392,6 +364,8 @@ def current_symbols_text():
         text = xkb_dump_from_include(include)
         if text:
             return text
+    if is_gnome_wayland():
+        return xkb_dump_from_include("es")  # no XWayland query for a native source
     # 3. Grupo XKB activo real, si se puede detectar.
     xkb_group_include = active_xkb_group_include()
     text = xkb_dump_from_include(xkb_group_include)
@@ -538,374 +512,8 @@ class CaptureKeyDialog(Gtk.Dialog):
         return True
 
 
-class KeydShortcutCaptureDialog(Gtk.Dialog):
-    MODIFIER_KEYVALS = {"Shift_L","Shift_R","Control_L","Control_R","Alt_L","Alt_R","Meta_L","Meta_R","Super_L","Super_R","Hyper_L","Hyper_R",
-        "ISO_Level3_Shift","Mode_switch","Caps_Lock","Num_Lock"}
-    KEYVAL_TO_KEYD = {"Escape":"esc","Tab":"tab","ISO_Left_Tab":"tab","Return":"enter","KP_Enter":"enter","BackSpace":"backspace","Delete":"delete",
-        "Insert":"insert","Home":"home","End":"end","Page_Up":"pageup","Page_Down":"pagedown","Prior":"pageup","Next":"pagedown","Left":"left",
-        "Right":"right","Up":"up","Down":"down","space":"space","minus":"minus","equal":"equal","slash":"slash","backslash":"backslash","comma":"comma",
-        "period":"dot","semicolon":"semicolon","apostrophe":"apostrophe","grave":"grave","bracketleft":"leftbrace","bracketright":"rightbrace"}
 
-    def __init__(self, parent, key_options):
-        super().__init__(title="Detectar atajo", transient_for=parent, flags=0)
-        self.key_options = list(key_options or [])
-        self.detected_mods = []
-        self.detected_key = ""
-        self.add_button("Cancelar", Gtk.ResponseType.CANCEL)
-        self.set_modal(True)
-        self.set_default_size(420, 150)
-        box = self.get_content_area()
-        box.set_spacing(8)
-        box.set_margin_top(14)
-        box.set_margin_bottom(14)
-        box.set_margin_start(14)
-        box.set_margin_end(14)
-        label = Gtk.Label(label="Pulsa el atajo completo que quieres detectar, por ejemplo Alt+Tab o Super+Space.")
-        label.set_xalign(0)
-        label.set_line_wrap(True)
-        box.pack_start(label, True, True, 0)
-        hint = Gtk.Label(label="Se guardan los modificadores y la tecla principal. Pulsa Esc para cancelar.")
-        hint.get_style_context().add_class("uok-source-description")
-        hint.set_xalign(0)
-        hint.set_line_wrap(True)
-        box.pack_start(hint, True, True, 0)
-        self.connect("key-press-event", self.on_key_press)
-        self.show_all()
 
-    def key_option_names(self):
-        return {key_name for _label, key_name, _code in self.key_options}
-
-    def keyval_to_keyd(self, keyval):
-        name = Gdk.keyval_name(keyval) or ""
-        if name in self.MODIFIER_KEYVALS:
-            return ""
-        if name in self.KEYVAL_TO_KEYD:
-            return self.KEYVAL_TO_KEYD[name]
-        lower = name.lower()
-        if re.fullmatch(r"[a-z0-9]", lower):
-            return lower
-        match = re.fullmatch(r"f([1-9]|1[0-9]|2[0-4])", lower)
-        if match:
-            return lower
-        if lower.startswith("kp_"):
-            value = lower[3:]
-            if value in {"0","1","2","3","4","5","6","7","8","9"}:
-                return value
-        return self.KEYVAL_TO_KEYD.get(lower,lower)
-
-    def source_mods_from_state(self, state):
-        mods = []
-        if state & Gdk.ModifierType.CONTROL_MASK:
-            mods.append("control")
-        if state & Gdk.ModifierType.MOD1_MASK:
-            mods.append("alt")
-        if state & Gdk.ModifierType.SHIFT_MASK:
-            mods.append("shift")
-        super_masks = (getattr(Gdk.ModifierType,"SUPER_MASK",0) | getattr(Gdk.ModifierType,"META_MASK",0) | getattr(Gdk.ModifierType,"HYPER_MASK",0)
-            | getattr(Gdk.ModifierType,"MOD4_MASK",0))
-        if state & super_masks:
-            mods.append("meta")
-        if state & Gdk.ModifierType.MOD5_MASK:
-            mods.append("altgr")
-        return mods
-
-    def on_key_press(self, _widget, event):
-        key_name = Gdk.keyval_name(event.keyval) or ""
-        if key_name == "Escape":
-            self.response(Gtk.ResponseType.CANCEL)
-            return True
-        keyd_key = self.keyval_to_keyd(event.keyval)
-        if not keyd_key:
-            return True
-        valid_keys = self.key_option_names()
-        if valid_keys and keyd_key not in valid_keys:
-            # Algunos nombres de GDK coinciden con keyd tras normalizar,
-            # pero si no existen en el mapa visible no los aceptamos.
-            return True
-        self.detected_mods = self.source_mods_from_state(event.state)
-        self.detected_key = keyd_key
-        self.response(Gtk.ResponseType.OK)
-        return True
-
-class KeydKeyPicker(Gtk.Box):
-
-    def __init__(self, key_options, selected_key=""):
-        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        self.key_options = list(key_options or [])
-        self.selected_key = selected_key or (self.key_options[0][1] if self.key_options else "")
-        self.button = Gtk.Button()
-        self.button.set_hexpand(True)
-        self.button.set_halign(Gtk.Align.FILL)
-        self.button.connect("clicked", self.on_button_clicked)
-        self.pack_start(self.button, True, True, 0)
-        self.update_button_label()
-
-    def option_text(self, option):
-        label, key_name, _code = option
-        return f"{label}  [{key_name}]"
-
-    def update_button_label(self):
-        text = self.selected_key or "Seleccionar tecla"
-        for option in self.key_options:
-            if option[1] == self.selected_key:
-                text = self.option_text(option)
-                break
-        self.button.set_label(text)
-
-    def on_button_clicked(self, _button):
-        dialog = Gtk.Dialog(title="Seleccionar tecla",transient_for=self.get_toplevel() if isinstance(self.get_toplevel(),Gtk.Window) else None,
-            flags=Gtk.DialogFlags.MODAL)
-        dialog.add_button("Cancelar", Gtk.ResponseType.CANCEL)
-        dialog.set_default_size(420, 420)
-        dialog.set_resizable(True)
-        area = dialog.get_content_area()
-        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        outer.set_margin_top(10)
-        outer.set_margin_bottom(10)
-        outer.set_margin_start(10)
-        outer.set_margin_end(10)
-        area.pack_start(outer, True, True, 0)
-        search = Gtk.SearchEntry()
-        search.set_placeholder_text("Buscar tecla…")
-        outer.pack_start(search, False, False, 0)
-        listbox = Gtk.ListBox()
-        listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
-        scrolled = Gtk.ScrolledWindow()
-        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scrolled.set_size_request(380, 300)
-        scrolled.add(listbox)
-        outer.pack_start(scrolled, True, True, 0)
-
-        def rebuild():
-            for row in list(listbox.get_children()):
-                listbox.remove(row)
-            query = search.get_text().strip().lower()
-            for option in self.key_options:
-                label, key_name, code = option
-                haystack = " ".join([str(label), str(key_name), str(code)]).lower()
-                if query and query not in haystack:
-                    continue
-                row = Gtk.ListBoxRow()
-                row.uok_keyd_key = key_name
-                row.set_selectable(True)
-                row.set_activatable(True)
-                text = Gtk.Label(label=self.option_text(option))
-                text.set_xalign(0)
-                text.set_margin_top(6)
-                text.set_margin_bottom(6)
-                text.set_margin_start(8)
-                text.set_margin_end(8)
-                text.set_ellipsize(3)
-                row.add(text)
-                listbox.add(row)
-                if key_name == self.selected_key:
-                    listbox.select_row(row)
-            listbox.show_all()
-
-        def choose(row):
-            key = getattr(row, "uok_keyd_key", "")
-            if key:
-                self.selected_key = key
-                self.update_button_label()
-                dialog.response(Gtk.ResponseType.OK)
-
-        def on_row_activated(_listbox, row):
-            choose(row)
-
-        def on_search_changed(_entry):
-            rebuild()
-
-        listbox.connect("row-activated", on_row_activated)
-        search.connect("search-changed", on_search_changed)
-        rebuild()
-        dialog.show_all()
-        search.grab_focus()
-        dialog.run()
-        dialog.destroy()
-
-    def set_selected_key(self, key):
-        self.selected_key = key or self.selected_key
-        self.update_button_label()
-
-    def get_selected_key(self):
-        return self.selected_key
-
-class KeydShortcutDialog(Gtk.Dialog):
-    def __init__(self, parent, key_options, rule=None, block_all_shortcuts=False):
-        super().__init__(title="Editar atajo keyd", transient_for=parent, flags=0)
-        self.key_options = key_options
-        self.block_all_shortcuts = block_all_shortcuts
-        self.mod_checks = []
-        self.target_mod_checks = []
-        self.set_modal(True)
-        self.add_button("Cancelar", Gtk.ResponseType.CANCEL)
-        self.add_button("Guardar", Gtk.ResponseType.OK)
-        self.set_default_size(620, 360)
-        rule = rule or {"source_mods":[],"source_key":key_options[0][1] if key_options else "a","action":"replace" if block_all_shortcuts else "block",
-            "target_mods":[],"target_key":key_options[0][1] if key_options else "a"}
-        box = self.get_content_area()
-        box.set_spacing(10)
-        box.set_margin_top(12)
-        box.set_margin_bottom(12)
-        box.set_margin_start(12)
-        box.set_margin_end(12)
-        if block_all_shortcuts:
-            info_text = ("Bloqueo global activo: todos los atajos con modificadores quedan bloqueados. "
-                "Aquí sólo añades excepciones o reemplazos concretos.")
-        else:
-            info_text = ("Define el atajo original y, si eliges reemplazar, el atajo destino. "
-                "El destino se guarda como tecla lógica y UOK lo traduce a la posición física del layout.")
-        info = Gtk.Label(label=info_text)
-        info.set_xalign(0)
-        info.set_line_wrap(True)
-        box.pack_start(info, False, False, 0)
-        grid = Gtk.Grid(column_spacing=10, row_spacing=10)
-        box.pack_start(grid, False, False, 0)
-        source_title = Gtk.Label(label="Atajo original")
-        source_title.get_style_context().add_class("uok-keyd-section-title")
-        source_title.set_xalign(0)
-        grid.attach(source_title, 0, 0, 2, 1)
-        grid.attach(Gtk.Label(label="Modificadores", xalign=0), 0, 1, 1, 1)
-        source_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        source_row.set_hexpand(True)
-        grid.attach(source_row, 1, 1, 1, 1)
-        source_mod_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        source_row.pack_start(source_mod_box, False, False, 0)
-        selected_source_mods = set(rule.get("source_mods", []))
-        for label, layer, _prefix in KEYD_SOURCE_MODIFIERS:
-            check = Gtk.CheckButton(label=label)
-            check.uok_keyd_value = layer
-            check.set_active(layer in selected_source_mods)
-            source_mod_box.pack_start(check, False, False, 0)
-            self.mod_checks.append(check)
-        capture_btn = Gtk.Button(label="Detectar…")
-        capture_btn.set_hexpand(True)
-        capture_btn.set_halign(Gtk.Align.FILL)
-        capture_btn.set_tooltip_text("Pulsar directamente el atajo original, por ejemplo Alt+Tab")
-        capture_btn.connect("clicked", self.on_capture_source_shortcut)
-        source_row.pack_start(capture_btn, True, True, 0)
-        grid.attach(Gtk.Label(label="Tecla", xalign=0), 0, 2, 1, 1)
-        self.source_key_combo = self.make_key_combo(rule.get("source_key", ""))
-        grid.attach(self.source_key_combo, 1, 2, 1, 1)
-        action_title = Gtk.Label(label="Acción")
-        action_title.get_style_context().add_class("uok-keyd-section-title")
-        action_title.set_xalign(0)
-        grid.attach(action_title, 0, 3, 2, 1)
-        if block_all_shortcuts:
-            self.block_radio = None
-            self.replace_radio = Gtk.RadioButton.new_with_label_from_widget(None,"Añadir atajo permitido / reemplazo")
-            self.replace_radio.set_active(True)
-            grid.attach(self.replace_radio, 0, 4, 2, 1)
-            target_row_offset = 5
-        else:
-            self.block_radio = Gtk.RadioButton.new_with_label_from_widget(None, "Bloquear atajo")
-            self.replace_radio = Gtk.RadioButton.new_with_label_from_widget(self.block_radio,"Reemplazar por otro atajo")
-            grid.attach(self.block_radio, 0, 4, 2, 1)
-            grid.attach(self.replace_radio, 0, 5, 2, 1)
-            self.block_radio.set_active(rule.get("action") != "replace")
-            self.replace_radio.set_active(rule.get("action") == "replace")
-            self.block_radio.connect("toggled", self.on_action_toggled)
-            target_row_offset = 6
-        grid.attach(Gtk.Label(label="Modificadores destino", xalign=0), 0, target_row_offset, 1, 1)
-        target_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        target_row.set_hexpand(True)
-        grid.attach(target_row,1,target_row_offset,1,1)
-        self.target_mod_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        target_row.pack_start(self.target_mod_box, False, False, 0)
-        selected_target_mods = set(rule.get("target_mods", []))
-        for label, _layer, prefix in KEYD_SOURCE_MODIFIERS:
-            check = Gtk.CheckButton(label=label)
-            check.uok_keyd_value = prefix
-            check.set_active(prefix in selected_target_mods)
-            self.target_mod_box.pack_start(check, False, False, 0)
-            self.target_mod_checks.append(check)
-        target_capture_btn = Gtk.Button(label="Detectar destino…")
-        target_capture_btn.set_tooltip_text(
-            "Pulsar directamente el atajo de destino. Se guardará como atajo lógico y UOK lo traducirá a la posición física del layout.")
-        target_capture_btn.connect("clicked", self.on_capture_target_shortcut)
-        target_row.pack_start(target_capture_btn, False, False, 0)
-        grid.attach(Gtk.Label(label="Tecla destino", xalign=0), 0, target_row_offset + 1, 1, 1)
-        self.target_key_combo = self.make_key_combo(rule.get("target_key", ""))
-        grid.attach(self.target_key_combo, 1, target_row_offset + 1, 1, 1)
-        self.update_target_controls()
-        self.show_all()
-
-    def set_source_mods(self, mods):
-        selected = set(mods or [])
-        for check in self.mod_checks:
-            check.set_active(check.uok_keyd_value in selected)
-
-    def set_source_key(self, key):
-        if hasattr(self.source_key_combo, "set_selected_key"):
-            self.source_key_combo.set_selected_key(key)
-            return
-        for idx, (_label, key_name, _code) in enumerate(self.key_options):
-            if key_name == key:
-                self.source_key_combo.set_active(idx)
-                return
-
-    def target_mods_from_source_mods(self, mods):
-        source_to_target = {"control":"C","alt":"A","shift":"S","meta":"M","altgr":"G"}
-        return [source_to_target[mod] for mod in mods if mod in source_to_target]
-
-    def set_target_mods(self, mods):
-        selected = set(mods or [])
-        for check in self.target_mod_checks:
-            check.set_active(check.uok_keyd_value in selected)
-
-    def set_target_key(self, key):
-        if hasattr(self.target_key_combo, "set_selected_key"):
-            self.target_key_combo.set_selected_key(key)
-            return
-        for idx, (_label, key_name, _code) in enumerate(self.key_options):
-            if key_name == key:
-                self.target_key_combo.set_active(idx)
-                return
-
-    def on_capture_source_shortcut(self, _button):
-        dialog = KeydShortcutCaptureDialog(self, self.key_options)
-        response = dialog.run()
-        if response == Gtk.ResponseType.OK and dialog.detected_key:
-            self.set_source_mods(dialog.detected_mods)
-            self.set_source_key(dialog.detected_key)
-        dialog.destroy()
-
-    def on_capture_target_shortcut(self, _button):
-        if self.block_radio is not None and not self.replace_radio.get_active():
-            self.replace_radio.set_active(True)
-        dialog = KeydShortcutCaptureDialog(self, self.key_options)
-        response = dialog.run()
-        if response == Gtk.ResponseType.OK and dialog.detected_key:
-            self.set_target_mods(self.target_mods_from_source_mods(dialog.detected_mods))
-            self.set_target_key(dialog.detected_key)
-            self.update_target_controls()
-        dialog.destroy()
-
-    def make_key_combo(self, selected_key):
-        return KeydKeyPicker(self.key_options, selected_key)
-
-    def selected_key(self, combo):
-        if hasattr(combo, "get_selected_key"):
-            return combo.get_selected_key()
-        index = combo.get_active()
-        if index < 0 or index >= len(self.key_options):
-            return ""
-        return self.key_options[index][1]
-
-    def update_target_controls(self):
-        sensitive = self.block_all_shortcuts or self.replace_radio.get_active()
-        self.target_key_combo.set_sensitive(sensitive)
-        for child in self.target_mod_box.get_children():
-            child.set_sensitive(sensitive)
-
-    def on_action_toggled(self, _button):
-        self.update_target_controls()
-
-    def values(self):
-        source_mods = [check.uok_keyd_value for check in self.mod_checks if check.get_active()]
-        target_mods = [check.uok_keyd_value for check in self.target_mod_checks if check.get_active()]
-        return {"source_mods":source_mods,"source_key":self.selected_key(self.source_key_combo),"action":"replace" if self.block_all_shortcuts 
-            or self.replace_radio.get_active() else "block","target_mods":target_mods,"target_key":self.selected_key(self.target_key_combo)}
 
 def uok_editor_append_mate_system_sources(source_items):
     if not uok_editor_is_mate_desktop():
@@ -951,9 +559,6 @@ class UokLayoutEditor(Gtk.Window):
         self.include_name = xkb_include_from_current()
         self.changes = {}
         self.buttons = {}
-        self.keyd_shortcuts = []
-        self.keyd_block_all_shortcuts = False
-        self.keyd_rows = []
         self.extra_keys = []
         self.captured_special = set()
         self.function_key_row = physical_keys.function_row(self.hardware_keys)
@@ -1000,7 +605,9 @@ class UokLayoutEditor(Gtk.Window):
             "Fila F1…: orientativa; hardware no detectable" if self.hardware_keys is None
             else "Teclas anunciadas por el hardware; posición orientativa"))
         geometry_hint.set_xalign(0)
-        geometry.pack_start(geometry_hint, False, False, 0)
+        geometry.pack_start(geometry_hint, True, True, 0)
+        self.zoom = keyboard_zoom.KeyboardZoom(self.draw_keyboard)
+        geometry.pack_end(self.zoom.controls, False, False, 0)
         self.base_label = Gtk.Label(label=f"Base: {self.include_name}")
         self.base_label.set_xalign(0)
         header.pack_start(self.base_label, False, False, 0)
@@ -1027,6 +634,7 @@ class UokLayoutEditor(Gtk.Window):
         right.pack_start(right_paned, True, True, 0)
         self.right_paned = right_paned
         scrolled = Gtk.ScrolledWindow()
+        self.zoom.bind(scrolled)
         scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         scrolled.set_hexpand(True)
         scrolled.set_vexpand(True)
@@ -1226,15 +834,22 @@ class UokLayoutEditor(Gtk.Window):
         # suele ser un wrapper con include "...", y puede contener pocas o
         # ninguna tecla redefinida. Compilamos primero el layout completo.
         profile_id = item.get("source_id") if is_uok_item else None
-        if is_uok_item and include:
-            text = xkb_dump_from_include(include)
-        if not text and is_uok_item:
-            xkb_file = item.get("xkb_file", "")
-            if xkb_file:
-                path = Path(xkb_file).expanduser()
-                if path.exists():
-                    text = path.read_text(encoding="utf-8")
-        if not text and include:
+        if is_uok_item:
+            profile = next((p for p in profile_store.load_profiles(CONFIG / "profiles")
+                            if p.get("id") == profile_id), None)
+            if profile:
+                try:
+                    text = layout_preview.compile_profile(profile)
+                except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                    self.message("No se pudo compilar la distribución UOK", str(exc), Gtk.MessageType.ERROR)
+                    return False
+            elif item.get("xkb_file"):
+                try:
+                    text = layout_preview.compile_layout(include, original=item["xkb_file"])
+                except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                    self.message("No se pudo compilar la distribución local", str(exc), Gtk.MessageType.ERROR)
+                    return False
+        elif include:
             text = xkb_dump_from_include(include)
         if not text:
             self.message("No se pudo cargar la fuente",item.get("label",include),Gtk.MessageType.ERROR)
@@ -1278,13 +893,13 @@ class UokLayoutEditor(Gtk.Window):
                 for s in self.symbols_for_code(code)]
 
     def key_pixel_width(self, width):
-        return int(54 * width) + 12
+        return self.zoom.px(int(54 * width) + 12)
 
     def row_pixel_width(self, row):
         if not row:
             return 0
         keys_width = sum(self.key_pixel_width(width) for _code, _fallback, width in row)
-        spacing_width = 6 * (len(row) - 1)
+        spacing_width = self.zoom.px(6) * (len(row) - 1)
         return keys_width + spacing_width
 
     def max_main_keyboard_width(self):
@@ -1299,7 +914,7 @@ class UokLayoutEditor(Gtk.Window):
         for item in items:
             item_width = self.key_pixel_width(item[2])
             if current:
-                candidate_width = current_width + 6 + item_width
+                candidate_width = current_width + self.zoom.px(6) + item_width
             else:
                 candidate_width = item_width
             if current and candidate_width > max_width:
@@ -1314,474 +929,41 @@ class UokLayoutEditor(Gtk.Window):
         return rows
 
     def make_row_box(self):
-        h = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        h = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=self.zoom.px(6))
         h.set_halign(Gtk.Align.CENTER)
         h.set_valign(Gtk.Align.START)
         h.set_hexpand(False)
         h.set_vexpand(False)
         return h
 
-    def build_keyd_editor(self):
-        frame = Gtk.Frame(label="Atajos keyd")
-        frame.get_style_context().add_class("uok-keyd-frame")
-        frame.set_shadow_type(Gtk.ShadowType.NONE)
-        frame.set_halign(Gtk.Align.FILL)
-        frame.set_hexpand(True)
-        frame.set_vexpand(True)
-        frame.set_margin_top(6)
-        frame.set_margin_bottom(6)
-        frame.set_margin_start(8)
-        frame.set_margin_end(8)
-        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        outer.set_margin_top(5)
-        outer.set_margin_bottom(5)
-        outer.set_margin_start(8)
-        outer.set_margin_end(8)
-        outer.set_vexpand(True)
-        outer.set_hexpand(True)
-        frame.add(outer)
-        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        top_row.set_vexpand(False)
-        top_row.set_hexpand(True)
-        outer.pack_start(top_row, False, False, 0)
-        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        buttons.set_vexpand(False)
-        buttons.set_valign(Gtk.Align.CENTER)
-        buttons.set_halign(Gtk.Align.START)
-        top_row.pack_start(buttons, False, False, 0)
-        add_btn = Gtk.Button(label="Añadir atajo…")
-        add_btn.set_tooltip_text("Añadir atajo")
-        add_btn.connect("clicked", self.on_add_keyd_shortcut)
-        buttons.pack_start(add_btn, False, False, 0)
-        edit_btn = Gtk.Button(label="Editar seleccionado…")
-        edit_btn.set_tooltip_text("Editar atajo seleccionado")
-        edit_btn.connect("clicked", self.on_edit_keyd_shortcut)
-        buttons.pack_start(edit_btn, False, False, 0)
-        delete_btn = Gtk.Button(label="Eliminar seleccionado")
-        delete_btn.set_tooltip_text("Eliminar atajo seleccionado")
-        delete_btn.connect("clicked", self.on_delete_keyd_shortcut)
-        buttons.pack_start(delete_btn, False, False, 0)
-        preview_btn = Gtk.Button(label="Exportar keyd.conf…")
-        preview_btn.set_tooltip_text("Exportar keyd.conf generado")
-        preview_btn.connect("clicked", self.on_preview_keyd_conf)
-        buttons.pack_start(preview_btn, False, False, 0)
-        keyd_scroll = Gtk.ScrolledWindow()
-        keyd_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        keyd_scroll.set_hexpand(True)
-        keyd_scroll.set_vexpand(True)
-        keyd_scroll.set_size_request(-1, 154)
-        keyd_scroll.get_style_context().add_class("uok-keyd-scroll")
-        self.keyd_list = Gtk.FlowBox()
-        self.keyd_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
-        self.keyd_list.set_vexpand(False)
-        self.keyd_list.set_hexpand(True)
-        self.keyd_list.set_max_children_per_line(99)
-        self.keyd_list.set_min_children_per_line(1)
-        self.keyd_list.set_column_spacing(5)
-        self.keyd_list.set_row_spacing(10)
-        self.keyd_list.set_homogeneous(False)
-        self.keyd_list.set_valign(Gtk.Align.START)
-        keyd_scroll.add(self.keyd_list)
-        outer.pack_start(keyd_scroll, True, True, 0)
-        self.refresh_keyd_shortcuts()
-        return frame
 
-    def on_keyd_block_all_toggled(self, check):
-        self.keyd_block_all_shortcuts = False
-        if check is not None:
-            try:
-                check.set_active(False)
-            except Exception:
-                pass
-        self.refresh_keyd_shortcuts()
 
-    def keyd_key_options(self):
-        items = []
-        seen = set()
 
-        def add(code, fallback):
-            if code in KEYD_MODIFIER_KEYCODES:
-                return
-            key_name = keyd_name_for_code(code)
-            if not key_name or key_name in seen:
-                return
-            seen.add(key_name)
-            label = self.button_label(code, fallback) if hasattr(self, "base_symbols") else fallback
-            label = label.replace("\n", " ").strip() or fallback or code
-            items.append((label, key_name, code))
-        for row in self.layout_rows:
-            for code, fallback, _width in row:
-                add(code, fallback)
-        for code, fallback, _width in self.function_key_row:
-            add(code, fallback)
-        for code in self.extra_keys:
-            add(code, code)
-        return items
 
-    def keyd_source_expr(self, rule):
-        mods = list(rule.get("source_mods", []))
-        key = rule.get("source_key", "")
-        return "+".join(mods), key
 
-    def keyd_target_expr(self, rule):
-        if rule.get("action") != "replace":
-            return "noop"
-        mods = list(rule.get("target_mods", []))
-        key = rule.get("target_key", "")
-        if mods:
-            return "-".join(mods + [key])
-        return key
 
-    def keyd_rule_label(self, rule):
-        source_mods = [label for label, layer, _prefix in KEYD_SOURCE_MODIFIERS if layer in rule.get("source_mods", [])]
-        source = "+".join(source_mods + [rule.get("source_key", "")])
-        if rule.get("action") == "replace":
-            target_mods = [label for label, _layer, prefix in KEYD_SOURCE_MODIFIERS if prefix in rule.get("target_mods", [])]
-            target = "+".join(target_mods + [rule.get("target_key", "")])
-            return f"{source}  →  {target}"
-        return f"{source}  →  bloqueado"
 
-    def refresh_keyd_shortcuts(self):
-        if not hasattr(self, "keyd_list"):
-            return
-        for child in list(self.keyd_list.get_children()):
-            self.keyd_list.remove(child)
-        if not self.keyd_shortcuts:
-            child = Gtk.FlowBoxChild()
-            child.set_can_focus(False)
-            label = Gtk.Label(label="Sin atajos keyd definidos para esta configuración.")
-            label.set_xalign(0)
-            label.set_margin_top(6)
-            label.set_margin_bottom(6)
-            label.set_margin_start(8)
-            label.set_margin_end(8)
-            child.add(label)
-            self.keyd_list.add(child)
-        else:
-            for idx, rule in enumerate(self.keyd_shortcuts):
-                child = Gtk.FlowBoxChild()
-                child.uok_keyd_index = idx
-                child.get_style_context().add_class("uok-keyd-chip")
-                label = Gtk.Label(label=self.keyd_rule_label(rule))
-                label.set_xalign(0)
-                label.set_margin_top(1)
-                label.set_margin_bottom(1)
-                label.set_margin_start(6)
-                label.set_margin_end(6)
-                label.set_single_line_mode(True)
-                label.set_ellipsize(3)
-                child.add(label)
-                self.keyd_list.add(child)
-        self.keyd_list.show_all()
 
-    def selected_keyd_index(self):
-        if not hasattr(self, "keyd_list"):
-            return None
-        selected = self.keyd_list.get_selected_children()
-        if not selected:
-            return None
-        child = selected[0]
-        return getattr(child, "uok_keyd_index", None)
 
-    def keyd_rule_signature(self, rule):
-        return (self.keyd_normalized_mods(rule.get("source_mods", [])),rule.get("source_key", ""),rule.get("action", "block"),
-            tuple(rule.get("target_mods", [])),rule.get("target_key", ""))
 
-    def add_or_replace_keyd_shortcut(self, rule, skip_index=None):
-        signature = self.keyd_rule_signature(rule)
-        for idx, existing in enumerate(self.keyd_shortcuts):
-            if skip_index is not None and idx == skip_index:
-                continue
-            if self.keyd_rule_signature(existing) == signature:
-                self.keyd_shortcuts[idx] = rule
-                return False
-        if skip_index is None:
-            self.keyd_shortcuts.append(rule)
-        else:
-            self.keyd_shortcuts[skip_index] = rule
-        return True
 
-    def on_add_keyd_shortcut(self, _button):
-        options = self.keyd_key_options()
-        if not options:
-            self.message("No hay teclas disponibles", "No se han podido generar teclas compatibles con keyd.", Gtk.MessageType.ERROR)
-            return
-        dialog = KeydShortcutDialog(self, options, block_all_shortcuts=False)
-        response = dialog.run()
-        if response == Gtk.ResponseType.OK:
-            self.add_or_replace_keyd_shortcut(dialog.values())
-            self.refresh_keyd_shortcuts()
-        dialog.destroy()
 
-    def on_edit_keyd_shortcut(self, _button):
-        index = self.selected_keyd_index()
-        if index is None:
-            self.message("Selecciona un atajo", "Elige primero un atajo keyd de la lista.")
-            return
-        options = self.keyd_key_options()
-        dialog = KeydShortcutDialog(self, options, self.keyd_shortcuts[index], block_all_shortcuts=self.keyd_block_all_shortcuts)
-        response = dialog.run()
-        if response == Gtk.ResponseType.OK:
-            self.add_or_replace_keyd_shortcut(dialog.values(), skip_index=index)
-            self.refresh_keyd_shortcuts()
-        dialog.destroy()
 
-    def on_delete_keyd_shortcut(self, _button):
-        index = self.selected_keyd_index()
-        if index is None:
-            self.message("Selecciona un atajo", "Elige primero un atajo keyd de la lista.")
-            return
-        del self.keyd_shortcuts[index]
-        self.refresh_keyd_shortcuts()
 
-    def keyd_modifier_specs(self):
-        return [{"id":"control","short":"ctrl","layer":"ctrlq","target_prefix":"C","keys":["leftcontrol","rightcontrol"]},
-            {"id":"alt","short":"alt","layer":"altq","target_prefix":"A","keys":["leftalt"]},
-            {"id":"shift","short":"shift","layer":"shiftq","target_prefix":"S","keys":["leftshift","rightshift"]},
-            {"id":"meta","short":"meta","layer":"metaq","target_prefix":"M","keys":["leftmeta","rightmeta"]},
-            {"id":"altgr","short":"altgr","layer":"altgrq","target_prefix":"G","keys":["rightalt"]}]
 
-    def keyd_modifier_order(self):
-        return [spec["id"] for spec in self.keyd_modifier_specs()]
 
-    def keyd_modifier_spec(self, mod):
-        for spec in self.keyd_modifier_specs():
-            if spec["id"] == mod:
-                return spec
-        return None
 
-    def keyd_normalized_mods(self, mods):
-        selected = set(mods or [])
-        return tuple(mod
-            for mod in self.keyd_modifier_order()
-            if mod in selected)
 
-    def keyd_layer_name_for_mods(self, mods):
-        mods = self.keyd_normalized_mods(mods)
-        if not mods:
-            return "main"
-        if len(mods) == 1:
-            spec = self.keyd_modifier_spec(mods[0])
-            return spec["layer"] if spec else f"{mods[0]}q"
-        parts = []
-        for mod in mods:
-            spec = self.keyd_modifier_spec(mod)
-            parts.append(spec["short"] if spec else mod)
-        return "_".join(parts) + "q"
 
-    def keyd_all_modifier_combinations(self):
-        mods = self.keyd_modifier_order()
-        out = []
-        for mask in range(1, 1 << len(mods)):
-            combo = tuple(mods[i]
-                for i in range(len(mods))
-                if mask & (1 << i))
-            out.append(combo)
-        return out
 
-    def keyd_required_layer_sets(self, rules):
-        required = set()
-        for rule in rules:
-            mods = self.keyd_normalized_mods(rule.get("source_mods", []))
-            if mods:
-                required.add(mods)
-                # Añadimos también las capas intermedias para poder llegar a
-                # combinaciones como Ctrl+Alt desde Ctrl o desde Alt.
-                for i in range(1, len(mods)):
-                    required.add(mods[:i])
-        if self.keyd_block_all_shortcuts:
-            required.update(self.keyd_all_modifier_combinations())
-        return required
 
-    def keyd_add_layer_transitions(self, groups, required_layers):
-        # [main] activa las capas de modificadores.
-        groups.setdefault("main", {})
-        required_layers = {self.keyd_normalized_mods(layer)
-            for layer in required_layers
-            if layer}
-        # Para llegar a Ctrl+Alt independientemente del orden:
-        # [main] leftcontrol -> ctrlq
-        # [main] leftalt     -> altq
-        # [ctrlq] leftalt    -> ctrl_altq
-        # [altq] leftcontrol -> ctrl_altq
-        for current in [tuple()] + sorted(required_layers, key=lambda x: (len(x), x)):
-            current_set = set(current)
-            current_layer = self.keyd_layer_name_for_mods(current)
-            groups.setdefault(current_layer, {})
-            for spec in self.keyd_modifier_specs():
-                mod = spec["id"]
-                if mod in current_set:
-                    continue
-                next_mods = self.keyd_normalized_mods(tuple(current) + (mod,))
-                if next_mods not in required_layers:
-                    continue
-                next_layer = self.keyd_layer_name_for_mods(next_mods)
-                for key_name in spec["keys"]:
-                    groups[current_layer][key_name] = (f"layer({next_layer})", None)
 
-    def keyd_keysym_to_keyd_name(self, sym):
-        raw = (sym or "").strip()
-        if not raw or raw == "NoSymbol":
-            return ""
-        text = keysym_to_text(raw)
-        if text:
-            raw = text
-        value = raw.strip()
-        aliases = {" ":"space","space":"space","Space":"space",".":"dot","period":"dot","dot":"dot",",":"comma","comma":"comma",";":"semicolon",
-            "semicolon":"semicolon",":":"colon","colon":"colon","/":"slash","slash":"slash","backslash":"backslash","'":"apostrophe","apostrophe":"apostrophe",
-            "`":"grave","grave":"grave","-":"minus","minus":"minus","=":"equal","equal":"equal","[":"leftbrace","bracketleft":"leftbrace","leftbrace":"leftbrace",
-            "]":"rightbrace","bracketright":"rightbrace","rightbrace":"rightbrace","<":"102nd","less":"102nd","Tab":"tab","tab":"tab","Return":"enter",
-            "Enter":"enter","enter":"enter","BackSpace":"backspace","backspace":"backspace","Escape":"esc","Esc":"esc","esc":"esc"}
-        aliases[chr(92)] = "backslash"
-        if value in aliases:
-            return aliases[value]
-        low = value.lower()
-        if re.fullmatch(r"[a-z0-9]", low):
-            return low
-        if re.fullmatch(r"f([1-9]|1[0-9]|2[0-4])", low):
-            return low
-        return aliases.get(low, low)
 
-    def keyd_translation_symbols(self):
-        include = getattr(self, "include_name", "") or active_base_include()
-        text = ""
-        try:
-            text = xkb_dump_from_include(include)
-        except Exception:
-            text = ""
-        symbols = parse_key_symbols(text) if text else {}
-        if not symbols:
-            symbols = dict(getattr(self, "base_symbols", {}) or {})
-        for code, values in getattr(self, "changes", {}).items():
-            symbols[code] = values
-        return symbols
 
-    def keyd_inverse_layout_map(self):
-        out = {}
-        symbols = self.keyd_translation_symbols()
-        for code, values in symbols.items():
-            if not values:
-                continue
-            physical = keyd_name_for_code(code)
-            if not physical:
-                continue
-            logical = self.keyd_keysym_to_keyd_name(values[0])
-            if logical and logical not in out:
-                out[logical] = physical
-        for key in ["esc","tab","enter","backspace","space","left","right","up","down","pageup","pagedown","home","end","insert","delete"]:
-            out.setdefault(key, key)
-        for i in range(1, 25):
-            out.setdefault(f"f{i}", f"f{i}")
-        return out
 
-    def keyd_translate_target_key(self, key):
-        key = (key or "").strip()
-        if not key:
-            return ""
-        inverse = self.keyd_inverse_layout_map()
-        return inverse.get(key, key)
 
-    def keyd_target_expr_translated(self, rule):
-        if rule.get("action") != "replace":
-            return "noop"
-        mods = list(rule.get("target_mods", []))
-        key = self.keyd_translate_target_key(rule.get("target_key", ""))
-        if not key:
-            return ""
-        if mods:
-            return "-".join(mods + [key])
-        return key
 
-    def keyd_required_layers_for_rules(self, rules):
-        required = set()
-        for rule in rules:
-            mods = self.keyd_normalized_mods(rule.get("source_mods", []))
-            if not mods:
-                continue
-            required.add(mods)
-            for i in range(1, len(mods)):
-                required.add(mods[:i])
-            if len(mods) > 1:
-                for mod in mods:
-                    parent = tuple(x for x in mods if x != mod)
-                    if parent:
-                        required.add(self.keyd_normalized_mods(parent))
-        if getattr(self, "keyd_block_all_shortcuts", False):
-            try:
-                required.update(self.keyd_all_modifier_combinations())
-            except Exception:
-                pass
-        return {self.keyd_normalized_mods(layer)
-            for layer in required
-            if layer}
 
-    def build_keyd_conf(self):
-        if not self.keyd_shortcuts:
-            return ""
-        rules = [rule for rule in self.keyd_shortcuts
-            if rule.get("source_key", "")]
-        if not rules:
-            return ""
-        required_layers = self.keyd_required_layers_for_rules(rules)
-        groups = {}
-        self.keyd_add_layer_transitions(groups, required_layers)
-        used = set()
-        def add_rule(section, left, right, comment=None):
-            if not section or not left or not right:
-                return
-            key = (section, left)
-            if key in used:
-                return
-            used.add(key)
-            groups.setdefault(section, {})
-            groups[section][left] = (right, comment)
-        for rule in rules:
-            source_key = rule.get("source_key", "")
-            source_mods = self.keyd_normalized_mods(rule.get("source_mods", []))
-            section = self.keyd_layer_name_for_mods(source_mods) if source_mods else "main"
-            target = self.keyd_target_expr_translated(rule)
-            if not source_key or not target:
-                continue
-            add_rule(section,source_key,target,self.keyd_rule_label(rule))
-        lines = ["# Generated by UrOwnKeyboard visual editor","# Safe keyd mode: explicit shortcut layers only.","# Targets are translated through the active XKB layout.",
-            "","[ids]","*",""]
-        ordered_sections = ["main"] + [self.keyd_layer_name_for_mods(layer)
-            for layer in sorted(required_layers, key=lambda x: (len(x), x))]
-        emitted = set()
-        for section in ordered_sections:
-            if section in emitted:
-                continue
-            emitted.add(section)
-            body = groups.get(section, {})
-            if not body:
-                continue
-            lines.append(f"[{section}]")
-            for left, value in body.items():
-                right, comment = value
-                if comment:
-                    lines.append(f"# {keyd_escape_comment_text(comment)}")
-                lines.append(f"{left} = {right}")
-            lines.append("")
-        if len(lines) <= 8:
-            return ""
-        return chr(10).join(lines)
-
-    def on_preview_keyd_conf(self, _button):
-        content = self.build_keyd_conf()
-        if not content:
-            self.message("No hay keyd.conf para exportar","Añade algún atajo keyd antes de exportar.",Gtk.MessageType.INFO)
-            return
-        chooser = Gtk.FileChooserDialog(title="Exportar keyd.conf",transient_for=self,action=Gtk.FileChooserAction.SAVE,)
-        chooser.add_buttons("Cancelar",Gtk.ResponseType.CANCEL,"Exportar",Gtk.ResponseType.OK)
-        chooser.set_do_overwrite_confirmation(True)
-        safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", self.layout_name()).strip("_") or "uok"
-        chooser.set_current_name(safe + ".keyd.conf")
-        response = chooser.run()
-        filename = chooser.get_filename()
-        chooser.destroy()
-        if response == Gtk.ResponseType.OK and filename:
-            Path(filename).write_text(content, encoding="utf-8")
-            self.message("keyd.conf exportado", filename)
     def sync_shortcut_geometry(self):
         if getattr(self, "shortcut_panel", None):
             self.shortcut_panel.set_positions(self.positions, functions=self.function_key_row,
@@ -1828,7 +1010,7 @@ class UokLayoutEditor(Gtk.Window):
             body.pack_start(pad, False, False, 0)
             for code, fallback, col, row, width, height in physical_keys.KEYPAD:
                 btn = self.make_key_button(code, fallback, width)
-                btn.set_size_request(self.key_pixel_width(width), 54 * height + 6 * (height - 1))
+                btn.set_size_request(self.key_pixel_width(width), self.zoom.px(54 * height + 6 * (height - 1)))
                 pad.attach(btn, col, row, width, height)
         function_codes = {c for c, _, _ in self.function_key_row}
         additional_items = [(code, code, 1.2) for code in self.extra_keys
@@ -1856,7 +1038,7 @@ class UokLayoutEditor(Gtk.Window):
     def make_key_button(self, code, fallback, width):
         btn = Gtk.Button()
         btn.get_style_context().add_class("uok-keycap")
-        btn.set_size_request(self.key_pixel_width(width), 54)
+        self.zoom.style(btn, int(54 * width) + 12, 54)
         btn.set_vexpand(False)
         btn.set_hexpand(False)
         btn.set_label(self.button_label(code, fallback))
@@ -1971,7 +1153,7 @@ class UokLayoutEditor(Gtk.Window):
         dialog.destroy()
 
     def warn_if_no_changes(self):
-        if self.changes or self.keyd_shortcuts or self.keyd_block_all_shortcuts:
+        if self.changes:
             return True
         self.message("No hay cambios", "Edita una tecla o personaliza los atajos de la distribución.")
         return False
@@ -2001,8 +1183,6 @@ class UokLayoutEditor(Gtk.Window):
         for child in self.shortcut_slot.get_children():
             child.destroy()
         self.shortcut_panel = None
-        self.keyd_shortcuts = []
-        self.keyd_block_all_shortcuts = False
         profile = next((p for p in profile_store.load_profiles() if p["id"] == profile_id), None)
         try:
             panel = shortcut_editor.ShortcutPanel(self, profile, name, lambda: self.on_save(None),
@@ -2010,8 +1190,6 @@ class UokLayoutEditor(Gtk.Window):
                                                   keypad=self.show_keypad, original_symbols=self.base_symbols,
                                              geometry=physical_keys.row_geometry(self.geometry, self.positions))
             self.shortcut_panel = panel
-            if not is_gnome_wayland():
-                panel.notebook.append_page(self.build_keyd_editor(), Gtk.Label(label="keyd · X11"))
             self.shortcut_slot.pack_start(panel, True, True, 0)
         except (ValueError, user_xkb.PublicationError, KeyError) as exc:
             self.shortcut_slot.add(Gtk.Label(label=str(exc), wrap=True))
@@ -2034,11 +1212,6 @@ class UokLayoutEditor(Gtk.Window):
             cmd = [sys.executable, str(local_uok), "import", "--name", name, "--xkb", str(xkb_file)]
         else:
             cmd = ["uok", "import", "--name", name, "--xkb", str(xkb_file)]
-        keyd_content = self.build_keyd_conf()
-        if keyd_content:
-            keyd_file = temp_dir / "keyd.conf"
-            keyd_file.write_text(keyd_content, encoding="utf-8")
-            cmd.extend(["--keyd", str(keyd_file)])
         if panel and (panel.dirty or panel.data["rules"] or panel.data["reference"] != "original"):
             options = temp_dir / "shortcuts.json"
             options.write_text(json.dumps(panel.data), encoding="utf-8")
@@ -2085,6 +1258,95 @@ class UokLayoutEditor(Gtk.Window):
         else:
             self.message("Layout importado", combined or "Configuración importada correctamente.")
 
+def show_layout_preview(profile_id=None, source=None):
+    if profile_id:
+        profile = next((p for p in profile_store.load_profiles(CONFIG / "profiles")
+                        if p.get("id") == profile_id), None)
+        if not profile:
+            raise ValueError("UOK profile not found")
+        text = layout_preview.compile_profile(profile, published=True)
+        title = profile.get("name", profile_id)
+    else:
+        text = layout_preview.compile_layout(source)
+        title = source
+    symbols = parse_key_symbols(text)
+    if not symbols:
+        raise ValueError("No XKB symbols found")
+    codes = parse_keycodes(text)
+    hardware = physical_keys.hardware_positions()
+    positions = physical_keys.visible_positions(codes, symbols, hardware)
+    window = Gtk.Window(title=title + " · UrOwnKeyboard")
+    window.set_default_size(1100, 620)
+    window.maximize()
+    window.connect("destroy", Gtk.main_quit)
+    outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
+    window.add(outer)
+    toolbar = Gtk.Box(spacing=8)
+    outer.pack_start(toolbar, False, False, 0)
+    toolbar.pack_start(Gtk.Label(label=title, xalign=0), True, True, 0)
+    scroll = Gtk.ScrolledWindow()
+    outer.pack_start(scroll, True, True, 0)
+    canvas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    canvas.set_halign(Gtk.Align.CENTER)
+    canvas.set_valign(Gtk.Align.CENTER)
+    scroll.add(canvas)
+    pad_toggle = Gtk.CheckButton(label="Teclado numérico")
+    pad_toggle.set_active(physical_keys.has_numeric_keypad(hardware))
+    toolbar.pack_start(pad_toggle, False, False, 0)
+    def draw():
+        for child in canvas.get_children():
+            child.destroy()
+        def key(code, fallback, w=1, h=1):
+            values = [keysym_to_text(value) if value not in ("NoSymbol", "VoidSymbol") else ""
+                      for value in symbols.get(code, ())[:4]]
+            values += [""] * (4-len(values))
+            label = "   ".join(values[1::2]) + "\n" + "   ".join(values[::2])
+            if not any(values):
+                label = fallback
+            btn = Gtk.Button(label=label.strip() or fallback)
+            btn.set_tooltip_text(code + ": " + " / ".join(symbols.get(code, ())))
+            zoom.style(btn, int(58*w), int(52*h))
+            return btn
+        for row in [physical_keys.function_row(hardware)[i:i+12]
+                    for i in range(0, len(physical_keys.function_row(hardware)), 12)]:
+            line = Gtk.Box(spacing=zoom.px(4))
+            canvas.pack_start(line, False, False, 0)
+            for code, fallback, width in row:
+                line.pack_start(key(code, fallback, width), False, False, 0)
+        body = Gtk.Box(spacing=zoom.px(16))
+        canvas.pack_start(body, False, False, 0)
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=zoom.px(4))
+        body.pack_start(main, False, False, 0)
+        for row in layout_rows(positions, physical_keys.row_geometry("auto", positions)):
+            line = Gtk.Box(spacing=zoom.px(4))
+            main.pack_start(line, False, False, 0)
+            for code, fallback, width in row:
+                line.pack_start(key(code, fallback, width), False, False, 0)
+        nav = Gtk.Grid(column_spacing=zoom.px(4), row_spacing=zoom.px(4))
+        for code, fallback, x, y in (("INS", "Insert", 0, 0), ("HOME", "Home", 1, 0),
+                                     ("PGUP", "PgUp", 2, 0), ("DELE", "Delete", 0, 1),
+                                     ("END", "End", 1, 1), ("PGDN", "PgDn", 2, 1),
+                                     ("UP", "↑", 1, 3), ("LEFT", "←", 0, 4),
+                                     ("DOWN", "↓", 1, 4), ("RGHT", "→", 2, 4)):
+            if code in symbols and (hardware is None or code in hardware):
+                nav.attach(key(code, fallback), x, y, 1, 1)
+        if nav.get_children():
+            body.pack_start(nav, False, False, 0)
+        if pad_toggle.get_active():
+            pad = Gtk.Grid(column_spacing=zoom.px(4), row_spacing=zoom.px(4))
+            body.pack_start(pad, False, False, 0)
+            for code, fallback, x, y, w, h in physical_keys.KEYPAD:
+                pad.attach(key(code, fallback, w, h), x, y, w, h)
+        canvas.show_all()
+    zoom = keyboard_zoom.KeyboardZoom(draw)
+    toolbar.pack_end(zoom.controls, False, False, 0)
+    zoom.bind(scroll)
+    pad_toggle.connect("toggled", lambda _: draw())
+    draw()
+    window.show_all()
+    Gtk.main()
+
+
 def main():
     css = b"""
     .uok-sidebar {background-color: @theme_base_color; border: 1px solid @borders; border-radius: 12px; padding: 8px;}
@@ -2094,12 +1356,6 @@ def main():
     .uok-source-separator {background-color: alpha(@theme_fg_color, 0.28); border-radius: 999px;}
     .uok-source-description {font-size: 85%; opacity: 0.65;}
     .uok-keyboard-frame {background-color: @theme_base_color; border: 1px solid @borders; border-radius: 12px; padding: 0px;}
-    .uok-keyd-frame {background-color: @theme_base_color; border: 1px solid @borders; border-radius: 12px; padding: 0px;}
-    .uok-keyd-help {opacity: 0.75;}
-    .uok-keyd-scroll {border: 1px solid alpha(@theme_fg_color, 0.18); border-radius: 6px; background-color: alpha(@theme_base_color, 0.65); padding: 2px;}
-    .uok-keyd-chip {border: 1px solid alpha(@theme_fg_color, 0.20); border-radius: 999px; background-color: alpha(@theme_fg_color, 0.06);}
-    .uok-keyd-chip:selected {background-color: @theme_selected_bg_color; color: @theme_selected_fg_color;}
-    .uok-keyd-section-title {font-weight: bold;}
     .uok-additional-title {margin-top: 4px; margin-bottom: 2px; font-weight: bold;}
     paned > separator {background-color: transparent; border: none; box-shadow: none;}
     paned.horizontal > separator {min-width: 6px;}
@@ -2124,4 +1380,14 @@ def main():
     Gtk.main()
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] in ("--view-profile", "--view-source"):
+        try:
+            show_layout_preview(profile_id=sys.argv[2] if sys.argv[1] == "--view-profile" else None,
+                                source=sys.argv[2] if sys.argv[1] == "--view-source" else None)
+        except (OSError, ValueError, user_xkb.PublicationError, subprocess.TimeoutExpired) as exc:
+            dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR,
+                                       buttons=Gtk.ButtonsType.OK, text=str(exc))
+            dialog.run()
+            dialog.destroy()
+    else:
+        main()

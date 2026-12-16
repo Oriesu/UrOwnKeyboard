@@ -7,7 +7,7 @@
 
 ## Alcance
 
-UrOwnKeyboard utiliza **XKB** para definir caracteres y, cuando se configura, **keyd** para remapeos físicos. No todos los servidores gráficos ni los escritorios gestionan el cambio de fuente de entrada del mismo modo.
+UrOwnKeyboard utiliza **XKB** para definir caracteres y el backend nativo para atajos compatibles. No todos los servidores gráficos ni los escritorios gestionan el cambio de fuente de entrada del mismo modo.
 
 La matriz describe **rutas implementadas en el código**, no una batería de pruebas completada en todas las distribuciones/versiones:
 
@@ -33,7 +33,7 @@ Ruta implementada para un perfil UOK:
 1. Importación: copia y valida el archivo XKB; guarda un perfil JSON de UOK.
 2. Registro: pendiente del backend XKB de usuario. No escribe bajo el árbol XKB de sistema.
 3. GNOME: añade una fuente `('xkb', '<id>')` a `org.gnome.desktop.input-sources`.
-4. Activación: solicita a GNOME Shell/GSettings el cambio de fuente; sincroniza Xwayland como mejor esfuerzo y aplica la configuración opcional `keyd`.
+4. Activación: solicita a GNOME Shell/GSettings el cambio de fuente mediante el puente nativo cuando está disponible.
 5. Presentación: el indicador muestra un único perfil UOK y oculta su fuente técnica duplicada de la lista.
 
 Las antiguas operaciones privilegiadas de registro están bloqueadas. Aún falta validar una alternativa externa al árbol de paquetes y comprobar la activación efectiva en GNOME Shell.
@@ -41,7 +41,7 @@ Las antiguas operaciones privilegiadas de registro están bloqueadas. Aún falta
 ## Fuentes del sistema y perfiles propios
 
 - **Fuente de sistema:** distribución que ya figura en la configuración del escritorio; no pertenece a UOK y no debe borrarse mediante `uok delete`.
-- **Perfil UOK:** entrada JSON bajo `~/.config/teclado-indicador/profiles/` con referencia a un archivo XKB y, opcionalmente, un archivo `keyd.conf`.
+- **Perfil UOK:** entrada JSON bajo `~/.config/teclado-indicador/profiles/` con referencia a un archivo XKB y atajos UOK opcionales.
 - **Registro técnico en GNOME Wayland:** representación de sistema creada por UOK para que GNOME reconozca el perfil; normalmente no se muestra como segundo elemento en el menú.
 
 `uok list` permite distinguir entre **System sources** y **UOK profiles**. El marcador `+ wayland` indica metadatos de registro; no certifica que todas las aplicaciones hayan recargado el mapa.

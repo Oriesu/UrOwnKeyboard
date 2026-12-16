@@ -5,7 +5,7 @@
 > **Rama de desarrollo no invasiva:** UOK no escribe en el árbol XKB de sistema. En GNOME Wayland, los perfiles nuevos se guardan localmente; su publicación de usuario es experimental y la activación automática está pendiente de validación. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado. Esta rama no certifica compatibilidad Wayland.
 
 
-**UrOwnKeyboard** es un gestor de distribuciones de teclado personalizadas para Linux. Combina configuraciones **XKB** con remapeos opcionales de **keyd** y ofrece una CLI, un indicador de escritorio y un editor visual GTK.
+**UrOwnKeyboard** es un gestor de distribuciones de teclado personalizadas para Linux. Utiliza configuraciones **XKB** y atajos nativos donde existe un backend compatible y ofrece una CLI, un indicador de escritorio y un editor visual GTK.
 
 El proyecto está en desarrollo. Implementa varias integraciones de escritorio, pero **la presencia de código para un entorno no equivale a compatibilidad verificada en todas sus versiones**.
 
@@ -17,7 +17,7 @@ El usuario gestiona teclados, perfiles y atajos; UOK se encarga de los detalles 
 
 - Crear, importar, activar y eliminar perfiles de teclado XKB.
 - Editar visualmente las cuatro capas de símbolos (normal, Shift, AltGr y Shift+AltGr) y exportar el resultado.
-- Asociar reglas específicas de `keyd` para remapeos físicos y atajos.
+- Personalizar atajos mediante el backend nativo de UOK.
 - Mostrar tanto las fuentes de entrada detectadas del sistema como los perfiles propios, sin duplicar en el menú los perfiles registrados internamente para GNOME Wayland.
 - Gestionar perfiles desde el indicador o desde `uok`; ejecutar diagnósticos y buscar registros UOK obsoletos en GNOME Wayland.
 - Convivir con los indicadores nativos del escritorio, sin ocultarlos ni cambiar las preferencias del panel.
@@ -31,13 +31,13 @@ El usuario gestiona teclados, perfiles y atajos; UOK se encarga de los detalles 
 | KDE Plasma, XFCE, MATE, Cinnamon y LXQt en X11 | Detección de fuentes y adaptadores de ajustes | Compatibilidad práctica dependiente de versión, distribución y configuración del panel |
 | Otros escritorios Wayland | Sin soporte general garantizado | No se debe asumir que `setxkbmap` cambia el mapa nativo Wayland |
 
-`keyd` actúa sobre los eventos de entrada a nivel del sistema; su instalación y configuración afectan al teclado más allá de una aplicación concreta. En GNOME Wayland, la activación de fuentes IBus no XKB **no está cubierta** por la ruta especial del indicador.
+En GNOME Wayland, la activación de fuentes IBus no XKB **no está cubierta** por la ruta especial del indicador.
 
 Más información: [compatibilidad](docs/COMPATIBILITY.md).
 
 ## Instalación
 
-**Objetivo del instalador:** Ubuntu, Debian y derivadas con `apt`, sesión gráfica y `systemd`. Antes de ejecutarlo, [lee los cambios de sistema que realiza](docs/OPERATIONS.md): instala paquetes y posiblemente `keyd`, crea un helper y una regla de `sudoers`, habilita autoinicio e instala un puente GNOME opcional sin habilitarlo automáticamente. No modifica preferencias del panel para ocultar indicadores. No es una instalación aislada dentro del directorio del repositorio.
+**Objetivo del instalador:** Ubuntu, Debian y derivadas con `apt`, sesión gráfica y `systemd`. Antes de ejecutarlo, [lee los cambios de sistema que realiza](docs/OPERATIONS.md): instala paquetes del sistema, habilita autoinicio e instala un puente GNOME opcional sin habilitarlo automáticamente. No modifica preferencias del panel para ocultar indicadores. No es una instalación aislada dentro del directorio del repositorio.
 
 ```bash
 git clone https://github.com/Oriesu/UrOwnKeyboard.git
@@ -47,17 +47,17 @@ cd UrOwnKeyboard
 
 El script comprueba sintaxis Python y el registro XKB antes de copiar los componentes. Puede solicitar privilegios administrativos. El puente GNOME no se habilita automáticamente.
 
-No ejecutes el instalador ni importes disposiciones de terceros sin revisar primero los archivos XKB/`keyd.conf` que van a aplicarse.
+No ejecutes el instalador ni importes disposiciones de terceros sin revisar primero los archivos XKB que van a aplicarse.
 
 ## Inicio rápido
 
 ```bash
 uok list
 uok import --name "Mi teclado" --xkb ./mi_teclado
-uok import --name "Teclado con atajos" --xkb ./mi_teclado --keyd ./mi_teclado.keyd.conf
+uok import --name "Teclado con atajos" --xkb ./mi_teclado
 uok activate mi_teclado
 uok current
-uok show-keyd
+uok report
 uok editor
 uok doctor
 ```
@@ -78,7 +78,7 @@ La limpieza real modifica fuentes GNOME y, cuando corresponde, archivos XKB de s
 
 El indicador muestra fuentes de sistema y perfiles UOK. Desde él puedes activar una configuración, consultar su estado, abrir el editor, importar perfiles, acceder a los ajustes del escritorio, eliminar un perfil o recargar la lista.
 
-El editor se abre con `uok editor` o desde **New configuration → Open visual editor**. Permite partir de una fuente existente, modificar símbolos por tecla y niveles, capturar teclas adicionales, añadir reglas de `keyd`, exportar XKB/`keyd.conf` y guardar el resultado como perfil UOK.
+El editor se abre con `uok editor` o desde **New configuration → Open visual editor**. Permite partir de una fuente existente, modificar símbolos por tecla y niveles, capturar teclas adicionales, personalizar atajos, exportar XKB y guardar el resultado como perfil UOK.
 
 En **GNOME Wayland**, los perfiles nuevos se guardan localmente, pero su registro global está bloqueado. Cerrar sesión no habilita esta funcionalidad; falta validar un backend externo compatible con el compositor.
 
@@ -104,3 +104,5 @@ Usa `uok shortcuts --help` y consulta la
 [referencia de comandos](docs/CLI.md#atajos-por-perfil-gnome-wayland-experimental)
 para configurar referencias, remapeos, importación y exportación.
 El panel bajo el teclado de la distribución seleccionada comparte configuración con `uok shortcuts edit ID`. Las secuencias y macros se pueden diseñar y simular localmente, sin ejecución global.
+
+El visor propio permite mostrar distribuciones locales/publicadas sin depender del registro de gkbd. Las vistas del teclado tienen zoom independiente (Ctrl++, Ctrl+−, Ctrl+0, Ctrl+rueda). Tras actualizar, ejecuta `uok restart-indicator` para renovar el indicador en la sesión actual.

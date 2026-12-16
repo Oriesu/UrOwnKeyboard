@@ -12,18 +12,19 @@ La utilidad instalada es `uok` (también puedes ejecutar `python3 ./uok` desde e
 | Comando | Efecto |
 | --- | --- |
 | `uok list` | Lista las fuentes de sistema detectadas y los perfiles propios; marca el perfil registrado como actual. |
-| `uok import --name N --xkb R [--keyd K]` | Copia un archivo XKB a `~/.xkb/symbols/`, valida su compilación, guarda el perfil y opcionalmente copia una configuración keyd. |
+| `uok import --name N --xkb R [--shortcuts JSON]` | Copia un archivo XKB a `~/.xkb/symbols/`, valida su compilación, guarda el perfil y opcionalmente importa atajos UOK. |
 | `uok activate ID` | Activa el perfil indicado o una fuente de sistema XKB detectada. Admite ID/nombre; para fuentes del sistema también puede admitir índice o etiqueta. |
 | `uok create-shortcut-probe ID` | Crea una copia experimental con cuatro atajos Control; no activa ni publica. |
 | `uok publish ID` | Valida y publica el perfil en el catálogo XKB de usuario. Experimental. |
 | `uok unpublish ID` | Retira una publicación propia tras quitar la fuente de GNOME. |
 | `uok delete ID` | Elimina un perfil local cuando no requiere limpiar recursos globales ni referencias GNOME. Si existen, bloquea el borrado y conserva el perfil. |
 | `uok current` | Muestra el JSON del perfil o fuente registrados como activos por UOK. |
-| `uok show-keyd` | Muestra el contenido del `keyd.conf` asociado al perfil registrado, si existe. |
-| `uok restore` | Vuelve a aplicar el perfil UOK guardado; sin perfil propio, intenta desactivar los remapeos keyd. **No reconstruye automáticamente los ajustes previos del escritorio.** |
+| `uok report` | Muestra el informe completo de perfiles, publicación y atajos. |
+| `uok restart-indicator` | Reinicia únicamente el indicador UOK de esta sesión. |
+| `uok restore` | Vuelve a aplicar el perfil UOK guardado; sin perfil propio, deja la fuente sin cambios. **No reconstruye automáticamente los ajustes previos del escritorio.** |
 | `uok editor` | Abre el editor visual GTK en una sesión gráfica. |
 | `uok cleanup-wayland --dry-run` | Diagnostica registros XKB marcados por UOK sin perfil asociado. La ejecución destructiva está bloqueada en esta rama. |
-| `uok doctor [--system-only] [--no-fail]` | Diagnostica el registro XKB, compilación, sesión, GNOME, IBus y keyd. |
+| `uok doctor [--system-only] [--no-fail]` | Diagnostica el registro XKB, compilación, sesión, GNOME e IBus. |
 
 
 
@@ -41,12 +42,12 @@ Si el nombre ya corresponde a otro archivo, UOK puede generar un ID con sufijo n
 Para remapeos físicos opcionales:
 
 ```bash
-uok import --name "Mi teclado" --xkb ./mi_teclado.xkb --keyd ./atajos.keyd.conf
+uok import --name "Mi teclado" --xkb ./mi_teclado.xkb
 uok activate mi_teclado
-uok show-keyd
+uok report
 ```
 
-El archivo XKB debe compilar; si falla la validación, la importación se cancela. Si falla `keyd` durante la activación, XKB puede quedar aplicado **sin** los remapeos deseados, y el comando emite una advertencia.
+El archivo XKB debe compilar; si falla la validación, la importación se cancela.
 
 ## Fuentes normales del sistema
 
@@ -55,7 +56,7 @@ uok list
 uok activate es
 ```
 
-Solo se pueden activar fuentes **XKB** desde la CLI; las fuentes IBus no XKB pueden mostrarse pero su activación no está implementada en esta ruta. Al activar una fuente normal, UOK intenta neutralizar `keyd`.
+Solo se pueden activar fuentes **XKB** desde la CLI; las fuentes IBus no XKB pueden mostrarse pero su activación no está implementada en esta ruta.
 
 ## GNOME Wayland
 
@@ -95,7 +96,7 @@ El diagnóstico no realiza reparaciones automáticas. Consulta [operaciones](OPE
 La configuración de atajos se guarda en el perfil UOK, no en otra
 distribución. Se mantiene el archivo XKB original y el mismo ID publicado.
 El backend de GNOME 50 genera grupos auxiliares privados, sin añadirlos al
-selector de fuentes y sin modificar el XKB global ni keyd.
+selector de fuentes y sin modificar el XKB global .
 
 Para actualizar una instalación UOK existente sin reinstalar dependencias:
  
@@ -224,7 +225,7 @@ y remapeos no representables son borradores sin ejecución global. La
 referencia subyacente sigue en vigor. Un borrador que sustituye un remapeo
 publicado retira ese remapeo. El límite de grupos se comprueba al guardar.
 La exportación JSON y show incluyen borradores en formato v2 cuando existen.
-El editor admite versiones 1 y 2. El panel keyd heredado sigue siendo independiente.
+El editor admite versiones 1 y 2.
 
 
 ### Referencia y asignaciones

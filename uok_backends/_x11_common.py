@@ -2,7 +2,7 @@ import json
 import subprocess
 
 from uok_backends.session import desktop_text
-from uok_backends import keyd, system_sources
+from uok_backends import system_sources
 
 
 def desktop_contains(*needles):
@@ -58,7 +58,6 @@ def install_x11_source_wrappers(app, is_current_desktop, desktop_name):
     base_get_sources = getattr(app, "get_sources", None)
     base_apply_gnome_source_sync = getattr(app, "aplicar_gnome_source_sync", None)
     base_get_gnome_current_source = getattr(app, "get_gnome_current_source", None)
-    base_apply_keyd_off_sync = getattr(app, "aplicar_keyd_off_sync", None)
     base_activate_gnome_source = getattr(app, "activar_gnome_source", None)
 
     def get_sources():
@@ -83,27 +82,12 @@ def install_x11_source_wrappers(app, is_current_desktop, desktop_name):
             return base_get_gnome_current_source()
         return None
 
-    def aplicar_keyd_off_sync():
-        if not is_current_desktop():
-            if base_apply_keyd_off_sync is not None:
-                return base_apply_keyd_off_sync()
-            return True
-        try:
-            result = keyd.off()
-            return getattr(result, "ok", True)
-        except Exception:
-            return True
-
     def activar_gnome_source(index, source_type, source_id):
         if not is_current_desktop():
             if base_activate_gnome_source is not None:
                 return base_activate_gnome_source(index, source_type, source_id)
             return
         label = app.source_label(source_type, source_id)
-        try:
-            aplicar_keyd_off_sync()
-        except Exception:
-            pass
         if not app.aplicar_xkb_source_sync(source_type, source_id):
             return
         try:
@@ -119,7 +103,6 @@ def install_x11_source_wrappers(app, is_current_desktop, desktop_name):
             "source_type": source_type,
             "source_id": source_id,
             "desktop": desktop_name,
-            "keyd_conf": None,
         }
         try:
             app.CURRENT_PROFILE.write_text(json.dumps(current, indent=2, ensure_ascii=False))
@@ -130,5 +113,4 @@ def install_x11_source_wrappers(app, is_current_desktop, desktop_name):
     app.get_sources = get_sources
     app.aplicar_gnome_source_sync = aplicar_gnome_source_sync
     app.get_gnome_current_source = get_gnome_current_source
-    app.aplicar_keyd_off_sync = aplicar_keyd_off_sync
     app.activar_gnome_source = activar_gnome_source

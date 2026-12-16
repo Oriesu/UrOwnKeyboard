@@ -15,21 +15,19 @@ from gi.repository import AyatanaAppIndicator3 as AppIndicator3
 from uok_backends import system_sources, profile_inventory, gnome_wayland
 from uok_backends.session import is_gnome_wayland
 from uok_backends import x11 as uok_x11_backend
-from uok_backends import keyd as uok_keyd_backend
 from uok_backends.profile_store import safe_id, unique_layout_id
 
 HOME = Path.home()
 CONFIG = HOME / ".config" / "teclado-indicador"
 PROFILES = CONFIG / "profiles"
 XKB_DIR = CONFIG / "xkb"
-KEYD_DIR = CONFIG / "keyd"
 USER_XKB = HOME / ".xkb" / "symbols"
 CURRENT_PROFILE = CONFIG / "current-profile.json"
 SCRIPT_DIR = Path(__file__).resolve().parent
 LOCAL_UOK_BIN = SCRIPT_DIR / "uok"
 UOK_BIN = LOCAL_UOK_BIN if LOCAL_UOK_BIN.exists() else HOME / ".local" / "bin" / "uok"
 
-for d in [PROFILES, XKB_DIR, KEYD_DIR, USER_XKB]:
+for d in [PROFILES, XKB_DIR, USER_XKB]:
     d.mkdir(parents=True, exist_ok=True)
 
 def sh(cmd):
@@ -108,26 +106,10 @@ def get_gnome_current_source():
     return {"index":0,"source_type":source_type,"source_id":source_id,"name":source_label(source_type,source_id)}
 
 def guardar_gnome_source_actual(source):
-    current = {"type":"gnome-source","name":source["name"],"source_type":source["source_type"],"source_id":source["source_id"],"keyd_conf":None}
+    current = {"type":"gnome-source","name":source["name"],"source_type":source["source_type"],"source_id":source["source_id"]}
     CURRENT_PROFILE.write_text(json.dumps(current, indent=2, ensure_ascii=False))
 
-def aplicar_keyd_off_sync():
-    result = uok_keyd_backend.off()
-    if not result.ok:
-        try:
-            show_error("UrOwnKeyboard - keyd","No se pudo desactivar keyd. Se continuará si el backend lo permite.\n\n" + result.combined)
-        except Exception:
-            pass
-    return result.ok
 
-def aplicar_keyd_de_profile_o_apagar(profile):
-    result = uok_keyd_backend.apply_profile_or_off(profile)
-    if not result.ok:
-        try:
-            show_error("UrOwnKeyboard - keyd","No se pudo aplicar keyd para este perfil.\n\n" + result.combined)
-        except Exception:
-            pass
-    return result.ok
 
 def aplicar_gnome_source_sync(index):
     try:
@@ -153,10 +135,6 @@ def activar_gnome_source(index, source_type, source_id):
             return
         notify("Keyboard", label + " activated")
         return
-    try:
-        aplicar_keyd_off_sync()
-    except Exception:
-        pass
     aplicar_gnome_source_sync(index)
     if source_type == "xkb" and not aplicar_xkb_source_sync(source_type, source_id):
         return
@@ -169,7 +147,6 @@ def activar_gnome_source(index, source_type, source_id):
         "name":label,
         "source_type":source_type,
         "source_id":source_id,
-        "keyd_conf":None,
     }
     CURRENT_PROFILE.write_text(json.dumps(current, indent=2, ensure_ascii=False))
     notify("Keyboard", label + " activated")
@@ -238,13 +215,10 @@ def sincronizar_estado_al_arrancar():
         guardar_gnome_source_actual(source)
         source_type = source["source_type"]
         source_id = source["source_id"]
-        cmds = ["sudo /usr/local/sbin/keyd-aplicar-conf --off"]
         setxkbmap_cmd = uok_x11_backend.source_to_setxkbmap_cmd(source_type, source_id) or ""
         if setxkbmap_cmd:
-            cmds.append(setxkbmap_cmd)
-        run(" && ".join(cmds))
+            run(setxkbmap_cmd)
         return
-    aplicar_keyd_de_profile_o_apagar(profile)
 
 # UOK MATE backend delegation
 try:
@@ -287,6 +261,9 @@ def crear_menu():
             item.connect("activate", lambda _, p=profile: activar_profile(p))
         menu.append(item)
     menu.append(Gtk.SeparatorMenuItem())
+    item_view = Gtk.MenuItem(label="Show current layout")
+    item_view.connect("activate", mostrar_distribucion_actual)
+    menu.append(item_view)
     item_complete = Gtk.MenuItem(label="Show full configuration")
     item_complete.connect("activate", mostrar_configuracion_completa)
     menu.append(item_complete)
@@ -391,22 +368,6 @@ try:
 except Exception as exc:
     print(f'UOK XFCE backend disabled: {exc}')
 
-def uok_keyd_profile_diagnostic(profile):
-    if not profile:
-        return "Perfil vacío."
-    keyd_conf = profile.get("keyd_conf")
-    if not keyd_conf:
-        return ""
-    path = Path(keyd_conf).expanduser()
-    if not path.exists():
-        return ("El perfil tiene keyd_conf, pero el archivo no existe:\n"f"{path}")
-    try:
-        content = path.read_text(encoding="utf-8", errors="ignore").strip()
-    except Exception as exc:
-        return f"No se pudo leer el keyd.conf asociado:\n{path}\n\n{exc}"
-    if not content:
-        return f"El keyd.conf asociado existe, pero está vacío:\n{path}"
-    return ""
 
 def activar_profile(profile):
     profile_id = profile.get("id")
@@ -415,19 +376,14 @@ def activar_profile(profile):
         return
 
     # Use the same activation path as the CLI; never guess a system source.
-    diagnostic = "" if is_gnome_wayland() else uok_keyd_profile_diagnostic(profile)
     uok_bin = UOK_BIN if UOK_BIN.exists() else Path("uok")
     result = run_menu_cmd([str(uok_bin), "activate", profile_id])
     combined = "\n".join(x.strip()
         for x in [result.stdout, result.stderr]
         if x and x.strip())
-    if diagnostic:
-        show_error("UrOwnKeyboard - keyd", diagnostic)
     if result.returncode != 0:
         show_error("UrOwnKeyboard",combined or "Could not activate configuration.")
         return
-    if not is_gnome_wayland() and ("WARNING:" in combined or "keyd" in result.stderr.lower()):
-        show_error("UrOwnKeyboard - keyd", combined)
     ok, msg = verify_uok_profile_applied(profile_id)
     if not ok:
         show_error("UrOwnKeyboard - verificación", msg)
@@ -439,12 +395,6 @@ def show_error(title, msg):
     import os as _os
     title = str(title or "UrOwnKeyboard")
     msg = str(msg or "")
-    # Falso positivo: keyd puede seguir activo como daemon.
-    # Al volver a una configuración normal lo correcto es que quede neutral,
-    # no que systemctl keyd deje de estar activo.
-    suppress_parts = ["La distribución XKB se ha cambiado, pero keyd sigue activo","keyd sigue activo","Si notas remapeos antiguos"]
-    if any(part in msg for part in suppress_parts):
-        return
     try:
         cache = HOME / ".cache" / "urownkeyboard"
         cache.mkdir(parents=True, exist_ok=True)
@@ -462,8 +412,6 @@ def show_error(title, msg):
         pass
 
 def verify_gnome_source_applied(source_type, source_id):
-    # keyd puede seguir activo como servicio.
-    # No se debe avisar por "systemctl is-active keyd".
     if source_type != "xkb":
         return True, ""
     got = uok_x11_backend.current_spec()
@@ -481,7 +429,8 @@ try:
     uok_install_backend_overrides(__import__(__name__))
 except Exception as exc:
     print(f'UOK backend overrides disabled: {exc}')
-sincronizar_estado_al_arrancar()
+if os.environ.get("UOK_INDICATOR_RESTART") != "1":
+    sincronizar_estado_al_arrancar()
 uok_main_menu = crear_menu()
 indicator.set_menu(uok_main_menu)
 try:

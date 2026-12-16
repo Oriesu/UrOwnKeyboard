@@ -43,3 +43,23 @@ class GtkGeometryTests(unittest.TestCase):
             self.assertEqual(panel.data["rules"], {"Ctrl+A": "Ctrl+Z"})
         finally:
             window.destroy()
+
+    def test_zoom_keeps_two_labels_and_independent_geometry(self):
+        from uok_backends import shortcut_editor
+        window = Gtk.Window()
+        panel = shortcut_editor.ShortcutPanel(window, positions={"AC01"}, functions=[],
+                                             keypad=False, original_symbols={"AC01": ["a", "A"]})
+        window.add(panel)
+        try:
+            self.assertEqual(len(panel.keys["A"].get_label().splitlines()), 2)
+            before = panel.keys["A"].get_size_request()
+            panel.zoom.change(-20)
+            after = panel.keys["A"].get_size_request()
+            self.assertLess(after.width, before.width)
+            self.assertLess(after.height, before.height)
+            self.assertEqual(panel.positions, {"AC01"})
+            self.assertEqual(panel.zoom.percent, 80)
+            panel.zoom.change(None)
+            self.assertEqual(panel.zoom.percent, 100)
+        finally:
+            window.destroy()

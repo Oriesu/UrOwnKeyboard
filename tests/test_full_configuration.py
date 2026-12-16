@@ -30,9 +30,10 @@ class FullConfigurationTests(unittest.TestCase):
                  patch.object(profiles, "sh", create=True) as shell:
                 report = profiles.full_configuration_text()
             shell.assert_not_called()
+            self.assertNotIn("keyd", report.lower())
             for value in ("Custom (test) [active]", "Another distribution", "original symbols",
                           "generated shortcut symbols", "Loaded; matches saved configuration",
-                          '"reference": "de"', "local simulation only", "No associated keyd.conf"):
+                          '"reference": "de"', "local simulation only", "Report format: UOK v2"):
                 self.assertIn(value, report)
 
     def test_unknown_native_source_does_not_claim_active(self):

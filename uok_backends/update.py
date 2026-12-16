@@ -6,6 +6,9 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
+import sys
+import time
 import subprocess
 import tempfile
 
@@ -147,8 +150,66 @@ def deploy(root, home):
             pass
     print("Archivos de usuario verificados. Cambios:", len(undo))
     if undo:
-        print("Vuelve a abrir el editor. El indicador se renovará al iniciar sesión.")
+        print("Vuelve a abrir el editor. Ejecuta uok restart-indicator para renovar el indicador de esta sesión.")
     report(home)
+
+
+def indicator_pids(home, proc=Path("/proc"), environment=None):
+    """Match only our installed (or tracked checkout) Python indicator in this session."""
+    environment = os.environ if environment is None else environment
+    identity = {k: environment[k] for k in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")
+                if environment.get(k)}
+    if not identity:
+        raise ValueError("Ejecuta esta orden desde un terminal de la sesión gráfica")
+    targets = {str(home / BIN / "teclado-indicador.py")}
+    repo = read(home / STATE / "repository")
+    if repo:
+        targets.add(str(Path(os.fsdecode(repo)) / "teclado-indicador.py"))
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if entry.stat().st_uid != os.getuid():
+                continue
+            args = (entry / "cmdline").read_bytes().decode(errors="replace").split("\0")
+            if len(args) < 2 or not Path(args[0]).name.startswith("python") or args[1] not in targets:
+                continue
+            env = dict(item.split("=", 1) for item in
+                       (entry / "environ").read_bytes().decode(errors="replace").split("\0") if "=" in item)
+            if all(env.get(k) == v for k, v in identity.items()):
+                yield int(entry.name)
+        except (OSError, ValueError):
+            continue
+
+
+def restart_indicator(home):
+    if os.geteuid() == 0:
+        raise ValueError("Ejecuta uok restart-indicator sin sudo")
+    script = home / BIN / "teclado-indicador.py"
+    if not script.is_file():
+        raise ValueError("Indicador no instalado")
+    for pid in list(indicator_pids(home)):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    # Do not launch a duplicate if an old process is still alive.
+    for _ in range(20):
+        if not list(indicator_pids(home)):
+            break
+        time.sleep(.1)
+    else:
+        raise ValueError("El indicador anterior sigue activo; cierra sesión y vuelve a entrar")
+    cache = home / ".cache/urownkeyboard"
+    cache.mkdir(parents=True, exist_ok=True)
+    with (cache / "indicator.log").open("a") as log:
+        process = subprocess.Popen(["/usr/bin/python3", str(script)], stdin=subprocess.DEVNULL,
+                                   stdout=log, stderr=log, start_new_session=True,
+                                   env=dict(os.environ, UOK_INDICATOR_RESTART="1"))
+    time.sleep(.5)
+    if process.poll() is not None:
+        raise ValueError("No se pudo iniciar el indicador; consulta ~/.cache/urownkeyboard/indicator.log")
+    print("Indicador UOK reiniciado; no se ha cambiado la fuente de entrada.")
 
 
 def update(args):

@@ -6,7 +6,6 @@ install_user_files() {
 echo "Creating directories..."
 mkdir -p "$HOME/.local/bin"
 mkdir -p "$HOME/.config/teclado-indicador/profiles"
-mkdir -p "$HOME/.config/teclado-indicador/keyd"
 mkdir -p "$HOME/.config/teclado-indicador/xkb"
 mkdir -p "$HOME/.xkb/symbols"
 mkdir -p "$HOME/.config/autostart"
@@ -56,44 +55,9 @@ fi
 echo "Installing dependencias..."
 sudo apt update
 sudo apt install -y python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 zenity gkbd-capplet gnome-shell-extension-appindicator x11-xkb-utils xkb-data libxml2-utils libxkbcommon-tools fonts-noto-core fonts-noto-extra xfconf
-if ! command -v keyd >/dev/null 2>&1; then
-    echo "keyd is not installed. Installing keyd..."
-    if sudo apt install -y keyd; then
-        echo "keyd installed from apt."
-    else
-        echo "keyd package not available from apt. Building keyd from source..."
-        TMP_KEYD="$(mktemp -d)"
-        git clone https://github.com/rvaiya/keyd.git "$TMP_KEYD/keyd"
-        make -C "$TMP_KEYD/keyd"
-        sudo make -C "$TMP_KEYD/keyd" install
-        rm -rf "$TMP_KEYD"
-    fi
-fi
-echo "Starting keyd service..."
-sudo systemctl daemon-reload 2>/dev/null || true
-sudo systemctl enable --now keyd
-for i in 1 2 3 4 5 6 7 8 9 10; do
-    if [ -S /run/keyd.socket ] || [ -S /var/run/keyd.socket ]; then
-        break
-    fi
-    sleep 0.3
-done
-if [ ! -S /run/keyd.socket ] && [ ! -S /var/run/keyd.socket ]; then
-    echo "ERROR: keyd socket was not created."
-    echo "Run: systemctl status keyd --no-pager"
-    exit 1
-fi
 echo "Checking global XKB registry..."
 python3 uok doctor --system-only
 install_user_files
-echo "Installing helper..."
-sudo cp helpers/keyd-aplicar-conf /usr/local/sbin/keyd-aplicar-conf
-sudo chmod 755 /usr/local/sbin/keyd-aplicar-conf
-echo "Configurando sudoers..."
-CURRENT_USER="$(whoami)"
-echo "$CURRENT_USER ALL=(root) NOPASSWD: /usr/local/sbin/keyd-aplicar-conf" | sudo tee /etc/sudoers.d/teclado-indicador-keyd > /dev/null
-sudo chmod 440 /etc/sudoers.d/teclado-indicador-keyd
-sudo visudo -cf /etc/sudoers.d/teclado-indicador-keyd
 echo "Installing autostart launcher..."
 cat > "$HOME/.local/bin/uok-indicator-start" <<'LAUNCHER'
 #!/bin/bash
