@@ -103,3 +103,36 @@ class PositionTests(unittest.TestCase):
                 alt = (False, False, False, True, False, False)
                 self.assertEqual(km.sample("AE13", alt, manifest["states"]["alt"])[0], "minus")
                 self.assertEqual(km.sample("AB11", alt, manifest["states"]["alt"])[0], "period")
+
+class HardwareGeometryTests(unittest.TestCase):
+    def test_bitmap_multiple_words(self):
+        self.assertEqual(k.parse_capabilities("4 80000001", 32), {0, 31, 34})
+
+    def test_hardware_detection_and_no_inference_from_map(self):
+        keys = {28, 30, 44, 57, 59, 60, 71, 72, 73, 75, 76, 77, 79, 80, 81, 82}
+        words = [sum(1 << (x % 64) for x in keys if x // 64 == i) for i in range(2)]
+        codes = {x + 8: name for x, name in zip(
+            (59, 60, 82, 79, 80, 81, 75, 76, 77, 71, 72, 73),
+            ("FK01", "FK02", *(f"KP{i}" for i in range(10))))}
+        codes[200] = "FK24"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "event1/device/capabilities/key"
+            path.parent.mkdir(parents=True)
+            path.write_text(" ".join(f"{word:x}" for word in reversed(words)))
+            with patch.object(k, "evdev_keycodes", return_value=codes):
+                advertised = k.hardware_positions(root)
+                self.assertTrue(k.has_numeric_keypad(advertised))
+                self.assertEqual([x[0] for x in k.function_row(advertised)], ["FK01", "FK02"])
+                self.assertEqual(k.function_row(advertised, {"FK24"})[-1][0], "FK24")
+        self.assertFalse(k.has_numeric_keypad(None))
+        self.assertEqual(len(k.function_row(None)), 12)
+
+    def test_keypad_geometry_no_overlap(self):
+        cells = set()
+        for code, label, col, row, width, height in k.KEYPAD:
+            for x in range(col, col + width):
+                for y in range(row, row + height):
+                    self.assertNotIn((x, y), cells)
+                    cells.add((x, y))
+        self.assertEqual(len(cells), 20)

@@ -244,72 +244,114 @@ def mostrar_texto(title, content):
     except Exception:
         notify("Keyboard", "Could not open the information window")
 
+def full_configuration_text():
+    """Read-only report: distinguish saved, published and confirmed live state."""
+    from uok_backends import gnome_wayland, manual_shortcuts, session
+
+    info = []
+    def section(title):
+        info.extend(("", title, "=" * 80))
+    def file_content(path):
+        info.append(str(path))
+        try:
+            info.append(Path(path).read_text(encoding="utf-8"))
+        except (OSError, UnicodeError) as exc:
+            info.append(f"Could not read file: {exc}")
+
+    profiles = load_profiles()
+    publications = {}
+    for position, profile in enumerate(profiles):
+        try:
+            sid = user_xkb.published_source_id(profile)
+            publications[position] = (sid, "Published: " + sid if sid else "Local only")
+        except (user_xkb.PublicationError, OSError, ValueError) as exc:
+            publications[position] = (None, f"Publication not verified: {exc}")
+
+    section("CURRENT CONFIGURATION")
+    info.append(f"Session: {session.session_type() or 'unknown'}")
+    wayland = is_gnome_wayland()
+    if wayland:
+        source = gnome_wayland.current_source()
+        info.append("GNOME active source: " + (" / ".join(source) if source else "Unknown (bridge unavailable)"))
+        matches = [p for i, p in enumerate(profiles)
+                   if source and source[0] == "xkb" and publications[i][0] == source[1]]
+        active = matches[0] if len(matches) == 1 else None
+        info.append("setxkbmap omitted: XWayland does not describe the native Wayland layout.")
+    else:
+        saved = get_current_profile()
+        matches = [p for p in profiles if saved and saved.get("type") == "imported-profile"
+                   and saved.get("id") and p.get("id") == saved.get("id")]
+        active = matches[0] if len(matches) == 1 else None
+        if saved:
+            info.append(f"Last UOK selection (not live verification): {saved.get('name', 'unknown')}")
+        if session.is_wayland():
+            info.append("Native Wayland active layout not verified by this backend.")
+        else:
+            info.append("setxkbmap -query (X11 properties; may differ from a custom loaded keymap):")
+            try:
+                info.append(sh("setxkbmap -query"))
+            except Exception:
+                info.append("Could not read setxkbmap -query.")
+
+    section("UOK PROFILE INVENTORY")
+    if not profiles:
+        info.append("No local UOK profiles.")
+    for i, profile in enumerate(profiles):
+        marker = " [active]" if profile is active and wayland else " [last selected]" if profile is active else ""
+        info.append(f"{profile_name(profile)} ({profile.get('id', '?')}){marker} — {publications[i][1]}")
+
+    if active is None:
+        info.append("No uniquely identified current UOK profile. Available profiles are detailed below.")
+
+    # Include every custom distribution, current one first.
+    ordered = sorted(enumerate(profiles), key=lambda item: item[1] is not active)
+    for i, profile in ordered:
+        sid, status = publications[i]
+        section("UR OWN KEYBOARD PROFILE: " + profile_name(profile))
+        info.extend((f"ID: {profile.get('id', '?')}", f"Type: {profile.get('type', 'unknown')}", status))
+        if profile.get("source_id"):
+            info.append(f"Native source: {profile['source_id']}")
+        if profile.get("xkb_file"):
+            section("ORIGINAL XKB FILE")
+            file_content(profile["xkb_file"])
+        if sid:
+            section("PUBLISHED USER XKB FILE (including generated shortcut groups)")
+            try:
+                path = user_xkb.user_root() / "symbols" / sid
+                data = user_xkb.read_file(path)
+                if data is None:
+                    raise ValueError("Publication missing")
+                symbols = data.decode("utf-8")
+                info.extend((str(path), symbols))
+                plan = manual_shortcuts.read_publication_plan(symbols)
+                if plan:
+                    section("PUBLISHED SHORTCUT PLAN")
+                    info.append(json.dumps(plan, ensure_ascii=False, indent=2))
+                    token = user_xkb.shortcut_token(profile)
+                    if wayland and profile is active:
+                        loaded = gnome_wayland.shortcut_token(sid)
+                        info.append("GNOME shortcut plan: " + (
+                            "Loaded; matches saved configuration" if token and loaded == token
+                            else "Not confirmed (or out of date)"))
+            except (user_xkb.PublicationError, OSError, ValueError, UnicodeError) as exc:
+                info.append(f"Cannot verify publication/shortcut plan: {exc}")
+        section("SAVED UOK SHORTCUTS")
+        info.append(json.dumps(profile.get("shortcuts", {}), ensure_ascii=False, indent=2)
+                    if profile.get("shortcuts") else "No saved native UOK shortcut rules.")
+        if profile.get("shortcut_drafts"):
+            section("SHORTCUT DRAFTS (local simulation only)")
+            info.append(json.dumps(profile["shortcut_drafts"], ensure_ascii=False, indent=2))
+        section("LEGACY KEYD CONFIGURATION (saved, not proof of activation)")
+        if profile.get("keyd_conf"):
+            file_content(profile["keyd_conf"])
+        else:
+            info.append("No associated keyd.conf. Native UOK shortcut plans do not require keyd.")
+    return "\n".join(info).lstrip() + "\n"
+
+
 def mostrar_configuracion_completa(_):
     try:
-        spec = get_xkb_spec_actual()
-        if spec:
-            run(f'gkbd-keyboard-display -l {shlex.quote(spec)} 'f'|| notify-send "Keyboard" "No se pudo abrir el visor para {spec}"')
-        info = []
-        info.append("CURRENT CONFIGURATION")
-        info.append("=" * 80)
-        info.append("")
-        if spec:
-            info.append(f"Active XKB layout: {spec}")
-        else:
-            info.append("Active XKB layout: no detectado")
-        info.append("")
-        info.append("setxkbmap -query")
-        info.append("-" * 80)
-        try:
-            info.append(sh("setxkbmap -query"))
-        except Exception:
-            info.append("No se pudo leer setxkbmap -query")
-        info.append("")
-        info.append("UR OWN KEYBOARD PROFILE")
-        info.append("=" * 80)
-        info.append("")
-        profile = get_current_profile()
-        if profile:
-            info.append(f"Name: {profile.get('name', 'unnamed')}")
-            info.append(f"Type: {profile.get('type', 'unknown')}")
-            if profile.get("id"):
-                info.append(f"ID: {profile.get('id')}")
-            if profile.get("source_id"):
-                info.append(f"GNOME source: {profile.get('source_id')}")
-            if profile.get("xkb_file"):
-                info.append(f"XKB file: {profile.get('xkb_file')}")
-                info.append("")
-                info.append("XKB FILE CONTENT")
-                info.append("=" * 80)
-                info.append("")
-                try:
-                    info.append(Path(profile.get("xkb_file")).read_text())
-                except Exception:
-                    info.append("Could not read the associated XKB file.")
-            keyd_conf = profile.get("keyd_conf")
-            info.append("")
-            if keyd_conf:
-                info.append("ACTIVE KEYD")
-                info.append("=" * 80)
-                info.append("")
-                info.append(f"keyd file: {keyd_conf}")
-                info.append("")
-                info.append("-" * 80)
-                try:
-                    info.append(Path(keyd_conf).read_text())
-                except Exception:
-                    info.append("Could not read the associated keyd file.")
-            else:
-                info.append("ACTIVE KEYD")
-                info.append("=" * 80)
-                info.append("")
-                info.append("This configuration has no associated keyd.conf.")
-                info.append("If this is a regular GNOME input source, keyd is used in normal mode.")
-        else:
-            info.append("No active profile registered by UrOwnKeyboard.")
-            info.append("")
-            info.append("This can happen if the current keyboard was changed outside the indicator.")
-        mostrar_texto("Full configuration", "\n".join(info))
+        mostrar_texto("Full configuration", full_configuration_text())
     except Exception:
         notify("Keyboard", "Could not show the full configuration")
 

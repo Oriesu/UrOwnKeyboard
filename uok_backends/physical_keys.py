@@ -1,12 +1,15 @@
 """Shared XKB position vocabulary and read-only keycode discovery.
 
 A keymap lists possible positions, not the physical devices connected to the
-computer. Only a captured key event confirms that a position was pressed.
+computer. Sysfs capabilities are hints, not proof of physical geometry.
+Only a captured key event confirms that a position was pressed.
 """
 from functools import lru_cache
 import os
 import re
 import subprocess
+import struct
+from pathlib import Path
 
 ROW_PREFIXES = ("AE", "AD", "AC", "AB")
 _ALIASES = {
@@ -139,3 +142,68 @@ def layout_positions(keycodes, symbols):
         if name in defined and any(value not in ("NoSymbol", "VoidSymbol", "") for value in values)
     }
     return frozenset(name for name in names if is_alphanumeric(name))
+
+
+# Standard PC keypad geometry: (XKB position, label, column, row, width, height).
+KEYPAD = (
+    ("NMLK", "Num", 0, 0, 1, 1), ("KPDV", "/", 1, 0, 1, 1),
+    ("KPMU", "*", 2, 0, 1, 1), ("KPSU", "-", 3, 0, 1, 1),
+    ("KP7", "7", 0, 1, 1, 1), ("KP8", "8", 1, 1, 1, 1),
+    ("KP9", "9", 2, 1, 1, 1), ("KPAD", "+", 3, 1, 1, 2),
+    ("KP4", "4", 0, 2, 1, 1), ("KP5", "5", 1, 2, 1, 1),
+    ("KP6", "6", 2, 2, 1, 1), ("KP1", "1", 0, 3, 1, 1),
+    ("KP2", "2", 1, 3, 1, 1), ("KP3", "3", 2, 3, 1, 1),
+    ("KPEN", "Enter", 3, 3, 1, 2), ("KP0", "0", 0, 4, 2, 1),
+    ("KPDL", ".", 2, 4, 1, 1),
+)
+KEYPAD_CODES = frozenset(item[0] for item in KEYPAD)
+
+
+def is_function(name):
+    return bool(re.fullmatch(r"FK(?:0[1-9]|1[0-9]|2[0-4])", name))
+
+
+def parse_capabilities(text, word_bits=struct.calcsize("L") * 8):
+    """Linux sysfs bitmaps are hexadecimal words, most significant first."""
+    result = set()
+    for i, word in enumerate(reversed(text.split())):
+        value = int(word, 16)
+        if value < 0 or value.bit_length() > word_bits:
+            raise ValueError("Invalid input capability bitmap")
+        result.update(i * word_bits + bit for bit in range(value.bit_length())
+                      if value & (1 << bit))
+    return result
+
+
+def hardware_positions(root=Path("/sys/class/input")):
+    """Read advertised capabilities, never input events. None means unknown.
+
+    A keyboard may advertise keys it does not physically have; the union of
+    attached keyboard devices is not a measurement of their physical geometry.
+    """
+    codes = evdev_keycodes()
+    if not codes:
+        return None
+    keyboards = []
+    for path in sorted(root.glob("event*/device/capabilities/key")):
+        try:
+            keys = parse_capabilities(path.read_text())
+        except (OSError, ValueError):
+            continue
+        # A normal keyboard or a standalone numeric keypad (not a mouse).
+        if {28, 30, 44, 57} <= keys or {71, 72, 73, 79, 80, 81, 82} <= keys:
+            keyboards.append({codes[k + 8] for k in keys if k + 8 in codes})
+    return frozenset().union(*keyboards) if keyboards else None
+
+
+def function_row(advertised, captured=()):
+    positions = ({f"FK{i:02}" for i in range(1, 13)}
+                 if advertised is None else set(advertised))
+    positions.update(captured)
+    return [(code, f"F{int(code[2:])}", 1.0)
+            for code in sorted(positions) if is_function(code)]
+
+
+def has_numeric_keypad(advertised):
+    # All ten digits are necessary to infer the standard lateral block.
+    return advertised is not None and {f"KP{i}" for i in range(10)} <= advertised

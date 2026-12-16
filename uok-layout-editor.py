@@ -432,26 +432,6 @@ def parse_key_symbols(text):
 def parse_keycodes(text):
     return physical_keys.parse_keycodes(text)
 
-def detected_function_key_row(base_symbols=None, keycode_to_name=None):
-    found = set()
-    if base_symbols:
-        found.update(base_symbols.keys())
-    if keycode_to_name:
-        found.update(keycode_to_name.values())
-    nums = []
-    for code in found:
-        m = re.fullmatch(r"FK(\d{2})", code)
-        if m:
-            nums.append(int(m.group(1)))
-    max_detected = max(nums) if nums else 12
-    # En XKB pueden existir FK01-FK12 aunque el teclado físico no tenga todas.
-    # Mostramos F1-F12 como base normal y ampliamos si el mapa detecta más.
-    count = max(12, max_detected)
-    # Límite prudente: muchos mapas pueden definir teclas de función extendidas.
-    count = min(count, 24)
-    return [(f"FK{i:02d}", f"F{i}", 1.0)
-        for i in range(1, count + 1)]
-
 def keycap_symbol(symbols, fallback):
     if not symbols:
         return fallback
@@ -966,7 +946,10 @@ class UokLayoutEditor(Gtk.Window):
         self.keyd_block_all_shortcuts = False
         self.keyd_rows = []
         self.extra_keys = []
-        self.function_key_row = detected_function_key_row(self.base_symbols,self.layout_keycodes)
+        self.hardware_keys = physical_keys.hardware_positions()
+        self.captured_special = set()
+        self.function_key_row = physical_keys.function_row(self.hardware_keys)
+        self.show_keypad = physical_keys.has_numeric_keypad(self.hardware_keys)
         # Separador redimensionable izquierda/derecha.
         root_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
         root_paned.set_wide_handle(True)
@@ -991,6 +974,18 @@ class UokLayoutEditor(Gtk.Window):
         header.set_margin_start(8)
         header.set_margin_end(8)
         right.pack_start(header, False, False, 0)
+        geometry = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        geometry.set_margin_start(8)
+        right.pack_start(geometry, False, False, 0)
+        self.keypad_toggle = Gtk.CheckButton(label="Teclado numérico")
+        self.keypad_toggle.set_active(self.show_keypad)
+        self.keypad_toggle.connect("toggled", self.on_keypad_toggle)
+        geometry.pack_start(self.keypad_toggle, False, False, 0)
+        geometry_hint = Gtk.Label(label=(
+            "Fila F1…: orientativa; hardware no detectable" if self.hardware_keys is None
+            else "Teclas anunciadas por el hardware; posición orientativa"))
+        geometry_hint.set_xalign(0)
+        geometry.pack_start(geometry_hint, False, False, 0)
         self.base_label = Gtk.Label(label=f"Base: {self.include_name}")
         self.base_label.set_xalign(0)
         header.pack_start(self.base_label, False, False, 0)
@@ -1242,7 +1237,7 @@ class UokLayoutEditor(Gtk.Window):
         self.positions = (physical_keys.layout_positions(self.layout_keycodes, self.base_symbols)
                           | self.captured_positions)
         self.layout_rows = layout_rows(self.positions)
-        self.function_key_row = detected_function_key_row(self.base_symbols, self.layout_keycodes)
+        self.function_key_row = physical_keys.function_row(self.hardware_keys, self.captured_special)
         self.include_name = include
         self.changes.clear()
         self.buttons.clear()
@@ -1262,7 +1257,9 @@ class UokLayoutEditor(Gtk.Window):
         return self.changes.get(code, base)
 
     def entry_values_for_code(self, code):
-        return [keysym_to_text(s) for s in self.symbols_for_code(code)]
+        # Keep keypad keysyms distinct from the ordinary number row.
+        return [s if s.startswith("KP_") else keysym_to_text(s)
+                for s in self.symbols_for_code(code)]
 
     def key_pixel_width(self, width):
         return int(54 * width) + 12
@@ -1769,37 +1766,55 @@ class UokLayoutEditor(Gtk.Window):
         if response == Gtk.ResponseType.OK and filename:
             Path(filename).write_text(content, encoding="utf-8")
             self.message("keyd.conf exportado", filename)
+    def on_keypad_toggle(self, button):
+        self.show_keypad = button.get_active()
+        self.draw_keyboard()
+
     def draw_keyboard(self):
         for child in list(self.keyboard_box.get_children()):
             self.keyboard_box.remove(child)
+        self.buttons.clear()
+        if self.function_key_row:
+            for row in self.wrap_key_items(self.function_key_row, self.max_main_keyboard_width()):
+                h = self.make_row_box()
+                self.keyboard_box.pack_start(h, False, False, 0)
+                for code, fallback, width in row:
+                    self.add_key_button(h, code, fallback, width)
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        body.pack_start(main, False, False, 0)
+        self.keyboard_box.pack_start(body, False, False, 0)
         for row in self.layout_rows:
             h = self.make_row_box()
-            self.keyboard_box.pack_start(h, False, False, 0)
+            main.pack_start(h, False, False, 0)
             for code, fallback, width in row:
                 self.add_key_button(h, code, fallback, width)
-        additional_items = []
-        if self.function_key_row:
-            additional_items.extend(self.function_key_row)
+        if self.show_keypad:
+            pad = Gtk.Grid(column_spacing=6, row_spacing=6)
+            pad.set_valign(Gtk.Align.START)
+            body.pack_start(pad, False, False, 0)
+            for code, fallback, col, row, width, height in physical_keys.KEYPAD:
+                btn = self.make_key_button(code, fallback, width)
+                btn.set_size_request(self.key_pixel_width(width), 54 * height + 6 * (height - 1))
+                pad.attach(btn, col, row, width, height)
         function_codes = {c for c, _, _ in self.function_key_row}
-        additional_items.extend((code, code, 1.2)
-            for code in self.extra_keys
-            if code not in function_codes)
+        additional_items = [(code, code, 1.2) for code in self.extra_keys
+                            if code not in function_codes and
+                            (not self.show_keypad or code not in physical_keys.KEYPAD_CODES)]
         if additional_items:
-            sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
-            self.keyboard_box.pack_start(sep, False, False, 4)
+            self.keyboard_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
             label = Gtk.Label(label="Teclas adicionales del mapa XKB")
             label.set_xalign(0)
             label.get_style_context().add_class("uok-additional-title")
             self.keyboard_box.pack_start(label, False, False, 0)
-            max_width = self.max_main_keyboard_width()
-            for row in self.wrap_key_items(additional_items, max_width):
+            for row in self.wrap_key_items(additional_items, self.max_main_keyboard_width()):
                 h = self.make_row_box()
                 self.keyboard_box.pack_start(h, False, False, 0)
                 for code, fallback, width in row:
                     self.add_key_button(h, code, fallback, width)
         self.keyboard_box.show_all()
 
-    def add_key_button(self, row_box, code, fallback, width):
+    def make_key_button(self, code, fallback, width):
         btn = Gtk.Button()
         btn.get_style_context().add_class("uok-keycap")
         btn.set_size_request(self.key_pixel_width(width), 54)
@@ -1808,11 +1823,20 @@ class UokLayoutEditor(Gtk.Window):
         btn.set_label(self.button_label(code, fallback))
         btn.set_tooltip_text(" / ".join(self.symbols_for_code(code)))
         btn.connect("clicked", self.on_edit_key, code)
-        row_box.pack_start(btn, False, False, 0)
         self.buttons[code] = (btn, fallback)
+        return btn
+
+    def add_key_button(self, row_box, code, fallback, width):
+        row_box.pack_start(self.make_key_button(code, fallback, width), False, False, 0)
 
     def button_label(self, code, fallback):
-        return keycap_symbol(self.symbols_for_code(code), fallback)
+        symbols = self.symbols_for_code(code)
+        if code in physical_keys.KEYPAD_CODES and (
+                all(s.startswith("KP_") or s in {"NoSymbol", "Num_Lock"} for s in symbols)):
+            return fallback
+        if not any(s not in {"NoSymbol", "VoidSymbol", ""} for s in symbols):
+            return fallback
+        return keycap_symbol(symbols, fallback)
 
     def refresh_button(self, code):
         if code in self.buttons:
@@ -1863,6 +1887,15 @@ class UokLayoutEditor(Gtk.Window):
         code = dialog.detected
         dialog.destroy()
         if response == Gtk.ResponseType.OK and code:
+            if physical_keys.is_function(code):
+                self.captured_special.add(code)
+                self.function_key_row = physical_keys.function_row(self.hardware_keys, self.captured_special)
+                self.draw_keyboard()
+                return
+            if code in physical_keys.KEYPAD_CODES:
+                self.keypad_toggle.set_active(True)
+                self.draw_keyboard()
+                return
             if physical_keys.is_alphanumeric(code):
                 self.captured_positions.add(code)
             known = {c for row in self.layout_rows for c, _, _ in row}
