@@ -51,11 +51,15 @@ def _source(ref):
 
 @lru_cache(maxsize=256)
 def samples(ref, state):
-    """Sample actual XKB symbols and consumed modifiers, including Caps Lock."""
+    """Use the original session's logical Lock, not a reference's CAPS key.
+
+    Colemak and Neo can give that *physical* key a different purpose. A
+    reference changes the shortcut symbols, not the physical modifier map.
+    """
     from .shortcut_layers import Keymap
     from .physical_keys import supported_positions
     with Keymap(_source(ref).encode()) as km:
-        return {key: km.sample(key, state) for key in supported_positions()}
+        return {key: km.sample(key, state, logical_lock=True) for key in supported_positions()}
 
 
 @lru_cache(maxsize=32)
@@ -92,3 +96,9 @@ if __name__ == "__main__":
     for ref, reason in failures.items():
         print(f"  {ref}: {reason}")
     print("This audit does not certify publication or global shortcuts.")
+
+@lru_cache(maxsize=32)
+def nonstandard_caps(ref):
+    from .shortcut_layers import Keymap
+    with Keymap(_source(ref).encode()) as km:
+        return km.sample("CAPS", (False,) * 6)[0] != "Caps_Lock"

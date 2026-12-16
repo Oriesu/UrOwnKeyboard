@@ -55,6 +55,24 @@ class LayoutPreviewTests(unittest.TestCase):
         missing = layout_preview.function_outputs(data, {"NOT_A_KEY"}, {"ctrl"})
         self.assertEqual(missing, {"NOT_A_KEY": "NoSymbol"})
 
+    @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp unavailable")
+    def test_native_special_edit_is_checked_against_inet(self):
+        from uok_backends import physical_keys as k
+        symbols = layout_preview.parse_symbols(layout_preview.compile_layout("es"))
+        wanted = ["F35", "NoSymbol", "NoSymbol", "NoSymbol"]
+        def source(code):
+            return ('default xkb_symbols "basic" { include "es" '
+                    'key <' + code + '> { [ F35, NoSymbol, NoSymbol, NoSymbol ] }; };')
+        editable = k.native_special_editability({"FK19", "FK13", "I179"})
+        if editable is None:
+            self.skipTest("libxkbcommon unavailable")
+        if "FK19" in editable:
+            layout_preview.verify_special_edit(source("FK19"), "FK19", wanted, symbols.get("FK19", ()))
+        if symbols.get("FK13") == ["XF86Tools"]:
+            self.assertNotIn("FK13", editable)
+            with self.assertRaisesRegex(ValueError, "no conserva"):
+                layout_preview.verify_special_edit(source("FK13"), "FK13", wanted, symbols.get("FK13", ()))
+
     def test_invalid_include_rejected_before_compilation(self):
         with patch.object(layout_preview.subprocess, "run") as run:
             with self.assertRaises(ValueError):

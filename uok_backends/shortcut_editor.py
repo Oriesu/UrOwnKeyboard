@@ -403,7 +403,9 @@ class ShortcutPanel(Gtk.Box):
     def function_tooltip(self, name):
         return physical_keys.function_key_tooltip(
             name, self.original_symbols.get(name, ()), advertised=self.hardware_keys,
-            captured=name in self.captured)
+            captured=name in self.captured,
+            aliases=physical_keys.function_groups(self.hardware_keys, self.captured,
+                symbols=self.original_symbols).get(name, ())[1:])
 
     def refresh_keys(self, drafts):
         mods = self.selected_modifiers()
@@ -434,7 +436,8 @@ class ShortcutPanel(Gtk.Box):
                     legend += "\n" + physical_keys.shortcut_display(name)
                 key.set_label(legend + suffix)
                 tooltip = self.function_tooltip(name) + "\nSalida XKB de la capa: " + (
-                    "Sin símbolo" if resolved == "NoSymbol" else resolved or "No verificada")
+                    "Sin símbolo" if resolved == "NoSymbol" else resolved or "No verificada") + (
+                    "\nRemapeo de atajos de función: solo simulación local")
             else:
                 label = (compact(val.split("+")[-1]) if val and "+" in val and "," not in val
                          else "…" if val else compact(original))

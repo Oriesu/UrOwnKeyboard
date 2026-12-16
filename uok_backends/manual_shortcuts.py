@@ -172,10 +172,49 @@ def conditional(config, keys, sid):
     return declarations, ("\n".join(types) + "\n};\n").encode()
 
 
+def isolated_reference_groups(config, groups, sid):
+    """Keep the original modifier topology for references with nonstandard CAPS.
+
+    Including Neo/Colemak verbatim can change the physical Caps key or
+    modifier_map across groups. Generate only alphabetic positions, using
+    the logical reference samples and the original profile for other keys.
+    """
+    if not groups or config["reference"] == "original" or not model.references.nonstandard_caps(config["reference"]):
+        return None
+    overrides = {(tuple(e["trigger"]["modifiers"]), e["trigger"]["key"]):
+                 target_key(e["action"]["key"]) for e in config["bindings"]}
+    declarations = {}
+    types = ['default partial xkb_types "basic" {']
+    prefix = "UOK_ISO_" + hashlib.sha256(sid.encode()).hexdigest()[:16] + "_"
+    for index, (ref, pairs) in enumerate(groups, 1):
+        row = dict(pairs)
+        declarations[index] = {}
+        for key in sorted(physical_keys.supported_positions()):
+            table = {}
+            for state in xkb.STATES:
+                shift, lock, ctrl, alt, super_, altgr = state
+                mods = tuple(m for m, on in zip(model.MODIFIERS, (ctrl, alt, super_, shift, altgr)) if on)
+                target = row.get(key)
+                if key in row and target is None:
+                    target = overrides.get((mods, key))
+                table[state] = (target_sample(target, state) if target is not None
+                                else model.references.samples(ref, state[:-1] + (False,))[key])
+                # AltGr never activates these groups; use a valid ordinary
+                # reference state instead of introducing additional levels.
+            declaration, definition = xkb.emit_key(
+                key, table, real_mods=True, prefix=prefix + str(index) + "_")
+            declarations[index][key] = declaration
+            types.append(definition)
+    return declarations, ("\n".join(types) + "\n};\n").encode()
+
+
 def publication_types(config, sid):
     if not config:
         return None
     data, groups, _ = plan(config)
+    isolated = isolated_reference_groups(data, groups, sid)
+    if isolated:
+        return isolated[1]
     keys = shared_keys(groups)
     return conditional(data, keys, sid)[1] if keys else None
 
@@ -192,21 +231,24 @@ def build(original, data, verify=True, *, sid=SID, variant_prefix="uok_shortcuts
     keys = shared_keys(groups)
     if keys and sid == SID:
         raise ValueError("Usa un perfil normal para los grupos compartidos")
-    declarations = conditional(config, keys, sid)[0] if keys else {}
+    isolated = isolated_reference_groups(config, groups, sid)
+    declarations = conditional(config, keys, sid)[0] if keys and not isolated else {}
     compiled = original.rstrip() + "\n"
     descriptions = []
     for index, (ref, overrides) in enumerate(groups, 1):
-        if ref in NATIVE and not overrides:
+        if ref in NATIVE and not overrides and not isolated:
             layout, variant = NATIVE[ref]
         else:
             layout, variant = sid, f"{variant_prefix}_{index}"
-            if ref == "original":
+            if ref == "original" or isolated:
                 include = sid + "(" + sections[0] + ")"
             else:
                 include = model.references.include(ref)
             lines = [f'partial alphanumeric_keys xkb_symbols "{variant}" {{',
                      f'    include "{include}"']
-            for key, letter in overrides:
+            if isolated:
+                lines.extend("    " + declaration for declaration in isolated[0][index].values())
+            for key, letter in (() if isolated else overrides):
                 if letter is None:
                     lines.append("    " + declarations[key])
                     continue
@@ -248,6 +290,8 @@ def verify_map(symbols, config, manifest, *, sid=SID, live=False):
         with xkb.Keymap(result.stdout) as km:
             if types:
                 verify_shared(km, config, manifest)
+                if config["reference"] != "original" and model.references.nonstandard_caps(config["reference"]):
+                    verify_isolated_reference(km, config, manifest)
             for entry in config["bindings"]:
                 trigger = entry["trigger"]
                 mods = trigger["modifiers"]
@@ -296,6 +340,26 @@ def verify_shared(km, config, manifest):
                     f"(esperado {sample}, obtenido {actual}). La publicación no es segura.")
 
 
+def verify_isolated_reference(km, config, manifest):
+    """Validate all non-overridden alphabetic positions in isolated groups."""
+    overridden = {(model.state_key(e["trigger"]["modifiers"]), e["trigger"]["key"])
+                  for e in config["bindings"]}
+    for state in xkb.STATES:
+        shift, lock, ctrl, alt, super_, altgr = state
+        mask = model.state_key([m for m, on in zip(
+            model.MODIFIERS, (ctrl, alt, super_, shift, altgr)) if on])
+        group = manifest["states"][mask]
+        if not group:
+            continue
+        samples = model.references.samples(config["reference"], state)
+        for key in physical_keys.supported_positions():
+            if (mask, key) in overridden:
+                continue
+            if km.sample(key, state, group) != samples[key]:
+                raise ValueError(f"Referencia {config['reference']}, {mask}, tecla {key}: "
+                                 "la referencia aislada altera el símbolo o los modificadores.")
+
+
 # Only generated user publications carry this header. Original symbols stay
 # untouched; the plan and the compiled symbols share the registry checksum.
 PLAN_HEADER = "// UOK shortcut plan v1 "
@@ -306,7 +370,9 @@ def plan_token(original, config, sid):
     # Shared types now sample the real reference. Refresh their variant
     # names, leaving unaffected (non-shared) tokens intact.
     _, groups, _ = plan(config)
-    if shared_keys(groups):
+    if groups and config["reference"] != "original" and model.references.nonstandard_caps(config["reference"]):
+        encoded = "reference-isolated-lock-v4:" + encoded
+    elif shared_keys(groups):
         encoded = "reference-levels-v3:" + encoded
     return hashlib.sha256((sid + "\0" + encoded + "\0" + original).encode("utf-8")).hexdigest()
 

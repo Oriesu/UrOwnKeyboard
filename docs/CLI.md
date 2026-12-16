@@ -197,8 +197,24 @@ posiciones posibles, no demuestra qué teclas existen en el dispositivo.
 La captura lee el mapa activo de X11 en sesiones X11; en Wayland resuelve
 los códigos evdev de XKB sin consultar XWayland. Si no puede identificar
 el código físico, no lo deduce del carácter escrito. Todavía no se detecta
-la geometría exacta del dispositivo ni se admiten remapeos generales del
-teclado numérico, funciones o multimedia.
+la geometría exacta del dispositivo ni se admiten remapeos generales de
+atajos del teclado numérico, funciones o multimedia. Fn puede ser una
+función del firmware, sin evento XKB propio. Si produce otro código, UOK
+detecta su posición cuando el dispositivo la anuncia o se captura en el
+editor. Las posiciones multimedia no editables con exactamente los mismos
+símbolos se muestran agrupadas; el tooltip conserva sus códigos. Antes de
+editar una tecla de función o multimedia, UOK comprueba el orden de carga
+XKB y que una modificación del perfil no quede sobrescrita por inet(evdev)
+ni altere niveles superiores. No modifica firmware, controladores ni archivos
+globales. El zoom de cada vista cambia en pasos del 2,5 % y redimensiona las
+teclas existentes sin reconstruirlas.
+
+Las referencias que asignan otro símbolo a la tecla física CAPS (como
+Colemak y Neo) generan grupos de referencia aislados con tipos XKB locales
+para las posiciones alfanuméricas. La distribución original conserva sus
+modificadores. Se comprueban símbolos y modificadores antes de publicar;
+las publicaciones antiguas de estas referencias requieren regeneración.
+La validación de una sesión y un dispositivo real sigue siendo necesaria.
 Selecciona la entrada, elige una acción
 o escribe una salida y aplica el cambio al borrador. Puedes preparar varias
 filas antes de guardar el perfil. En «Opciones» puedes importar, exportar o simular.

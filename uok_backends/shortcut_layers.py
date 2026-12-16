@@ -139,7 +139,7 @@ class Keymap:
             raise ValueError("Cannot resolve keysym")
         return buffer.value.decode()
 
-    def sample(self, key, state, group=0):
+    def sample(self, key, state, group=0, *, logical_lock=False):
         lib = self.lib
         code = lib.xkb_keymap_key_by_name(self.map, key.encode())
         if code == 0xffffffff:
@@ -148,10 +148,16 @@ class Keymap:
         if not current:
             raise ValueError("Cannot create XKB state")
         try:
-            if group:
-                lib.xkb_state_update_mask(current, 0, 0, 0, 0, 0, group)
+            if group or logical_lock:
+                locked = 0
+                if logical_lock and state[1]:
+                    index = lib.xkb_keymap_mod_get_index(self.map, b"Lock")
+                    if index == 0xffffffff:
+                        raise ValueError("Missing logical Lock modifier")
+                    locked = 1 << index
+                lib.xkb_state_update_mask(current, 0, 0, locked, 0, 0, group)
             for mod, on, physical in zip(MODS, state, ("LFSH", "CAPS", "LCTL", "LALT", "LWIN", "RALT")):
-                if on:
+                if on and not (logical_lock and mod == "Lock"):
                     mod_key = lib.xkb_keymap_key_by_name(self.map, physical.encode())
                     if mod_key == 0xffffffff:
                         raise ValueError(f"Missing modifier key: {physical}")

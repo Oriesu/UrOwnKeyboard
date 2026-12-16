@@ -233,21 +233,63 @@ def media_position(code, symbols):
     return any(s.startswith("XF86") for s in symbols)
 
 
-def function_row(advertised, captured=(), *, symbols=None):
-    """Use physical evidence for inclusion; XKB only describes the output.
+def native_special_editability(codes):
+    """Probe normal XKB include order, without changing any installed map."""
+    return _native_special_editability(tuple(sorted(set(codes))))
 
-    An advertised FK13 may emit XF86Tools instead of F13, and an entirely
-    separate advertised I179 may emit that same symbol. Never merge them.
-    """
+
+@lru_cache(maxsize=32)
+def _native_special_editability(codes):
+    if not codes:
+        return frozenset()
+    from .shortcut_layers import Keymap
+    known = set(evdev_keycodes().values())
+    codes = tuple(code for code in codes if code in known and re.fullmatch(r"[A-Z0-9_]{2,8}", code))
+    declarations = " ".join(f"key <{code}> {{ [ F35 ] }};" for code in codes)
+    source = ('xkb_keymap { xkb_keycodes { include "evdev+aliases(qwerty)" }; '
+              'xkb_types { include "complete" }; xkb_compatibility { include "complete" }; '
+              'xkb_symbols { include "pc+us" ' + declarations + ' include "inet(evdev)" }; };')
+    try:
+        with Keymap(source.encode()) as keymap:
+            return frozenset(code for code in codes
+                             if keymap.sample(code, (False,) * 6)[0] == "F35")
+    except (OSError, ValueError):
+        return None  # Unknown is not proof of equivalence or remappability.
+
+
+def function_groups(advertised, captured=(), *, symbols=None):
+    """Group identical, non-editable outputs for representation only."""
     positions = ({f"FK{i:02}" for i in range(1, 13)}
                  if advertised is None else set(advertised))
     positions.update(captured)
     symbols = symbols or {}
-    functions = [(code, shortcut_label(code), 1.0)
-                 for code in sorted(positions) if is_function(code)]
-    media = [(code, code, 1.0) for code in sorted(positions)
-             if media_position(code, symbols.get(code, ()))]
-    return functions + media
+    codes = [code for code in sorted(positions) if is_function(code)]
+    codes += [code for code in sorted(positions) if media_position(code, symbols.get(code, ()))]
+    groups = {}
+    signatures = {}
+    # Do not group undefined positions, different levels, or editable keys.
+    candidates = {}
+    for code in codes:
+        signature = tuple(symbols.get(code, ()))
+        if signature and any(s.startswith("XF86") for s in signature):
+            candidates.setdefault(signature, []).append(code)
+    duplicate_codes = {code for group in candidates.values() if len(group) > 1 for code in group}
+    editable = native_special_editability(duplicate_codes)
+    for code in codes:
+        signature = tuple(symbols.get(code, ()))
+        if code in duplicate_codes and editable is not None and code not in editable:
+            if signature in signatures:
+                groups[signatures[signature]].append(code)
+                continue
+            signatures[signature] = code
+        groups[code] = [code]
+    return {code: tuple(group) for code, group in groups.items()}
+
+
+def function_row(advertised, captured=(), *, symbols=None):
+    """One visible key for each editable position or equivalent fixed output."""
+    return [(code, shortcut_label(code) if is_function(code) else code, 1.0)
+            for code in function_groups(advertised, captured, symbols=symbols)]
 
 
 _MEDIA_NAMES = {
@@ -292,7 +334,7 @@ def function_key_legend(code, symbols, *, output=None):
     return identity + "\n" + (" / ".join(map(function_symbol_label, values)) if values else "—")
 
 
-def function_key_tooltip(code, symbols, *, advertised=None, captured=False):
+def function_key_tooltip(code, symbols, *, advertised=None, captured=False, aliases=()):
     if captured:
         evidence = "Posición capturada en el editor"
     elif advertised is not None and code in advertised:
@@ -303,7 +345,9 @@ def function_key_tooltip(code, symbols, *, advertised=None, captured=False):
         evidence = "Posición no anunciada por el hardware"
     values = [s for s in symbols if s not in {"NoSymbol", "VoidSymbol", ""}]
     return (f"Posición XKB: <{code}>\n{evidence}\n"
-            "Símbolos XKB: " + (" / ".join(dict.fromkeys(values)) or "Sin símbolo asignado"))
+            "Símbolos XKB: " + (" / ".join(dict.fromkeys(values)) or "Sin símbolo asignado")
+            + ("\nOtras posiciones con el mismo símbolo, agrupadas: "
+               + ", ".join(aliases) if aliases else ""))
 
 
 def has_numeric_keypad(advertised):

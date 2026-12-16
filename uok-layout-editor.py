@@ -896,7 +896,9 @@ class UokLayoutEditor(Gtk.Window):
     def key_tooltip(self, code):
         if code in {item[0] for item in self.function_key_row}:
             return physical_keys.function_key_tooltip(code, self.function_symbols(code),
-                advertised=self.hardware_keys, captured=code in self.captured_special)
+                advertised=self.hardware_keys, captured=code in self.captured_special,
+                aliases=physical_keys.function_groups(self.hardware_keys, self.captured_special,
+                    symbols=self.base_symbols).get(code, ())[1:])
         return " / ".join(self.symbols_for_code(code))
 
     def button_label(self, code, fallback):
@@ -917,6 +919,13 @@ class UokLayoutEditor(Gtk.Window):
             btn.set_tooltip_text(self.key_tooltip(code))
 
     def on_edit_key(self, _button, code):
+        special = physical_keys.is_function(code) or physical_keys.media_position(code, self.base_symbols.get(code, ()))
+        if special and code not in (physical_keys.native_special_editability((code,)) or ()):
+            self.message("Tecla de función no editable por este backend",
+                         self.key_tooltip(code) + "\n\nXKB no conserva una modificación directa con el orden normal del mapa. "
+                         "No se modificará el controlador ni el sistema.",
+                         Gtk.MessageType.INFO)
+            return
         dialog = EditKeyDialog(self, code, self.entry_values_for_code(code))
         try:
             while True:
@@ -938,6 +947,14 @@ class UokLayoutEditor(Gtk.Window):
                     error_dialog.destroy()
                     continue
                 base = self.base_for_code(code)
+                if special and new_symbols != base:
+                    try:
+                        layout_preview.verify_special_edit(
+                            self.build_xkb("UOK validation", changes={**self.changes, code: new_symbols}),
+                            code, new_symbols, self.base_symbols.get(code, ()))
+                    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                        self.message("Cambio no verificable", str(exc), Gtk.MessageType.WARNING)
+                        continue
                 if new_symbols == base:
                     self.changes.pop(code, None)
                 else:
@@ -988,11 +1005,12 @@ class UokLayoutEditor(Gtk.Window):
     def layout_name(self):
         return self.name_entry.get_text().strip() or "Mi teclado visual"
 
-    def build_xkb(self, name):
+    def build_xkb(self, name, *, changes=None):
+        changes = self.changes if changes is None else changes
         lines = ['default partial alphanumeric_keys modifier_keys','xkb_symbols "basic" {',f'    include "{self.include_name}"',
             f'    name[Group1] = "{name}";','',]
-        for code in sorted(self.changes):
-            symbols = self.symbols_for_code(code)
+        for code in sorted(changes):
+            symbols = changes[code]
             lines.append(f'    key <{code}> {{ [ {", ".join(symbols[:4])} ] }};')
         lines.extend(['};', ''])
         return "\n".join(lines)
@@ -1152,7 +1170,8 @@ def show_layout_preview(profile_id=None, source=None):
             if code in function_codes:
                 btn = Gtk.Button(label=physical_keys.function_key_legend(code, symbols.get(code, ())))
                 btn.set_tooltip_text(physical_keys.function_key_tooltip(code, symbols.get(code, ()),
-                                                                       advertised=hardware))
+                                                                       advertised=hardware, aliases=physical_keys.function_groups(hardware,
+                                                                           symbols=symbols).get(code, ())[1:]))
                 return btn
             values = [keysym_to_text(value) if value not in ("NoSymbol", "VoidSymbol") else ""
                       for value in symbols.get(code, ())[:4]]

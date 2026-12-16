@@ -84,3 +84,17 @@ def _function_outputs(text, codes, modifiers):
     except (OSError, ValueError):
         pass
     return tuple(result.items())
+
+
+def verify_special_edit(source, code, wanted, original=()):
+    """Reject an edit overwritten by inet or one that loses higher levels."""
+    with tempfile.TemporaryDirectory(prefix="uok-special-edit-") as directory:
+        path = Path(directory) / "probe"
+        path.write_text(source, encoding="utf-8")
+        actual = parse_symbols(compile_layout("probe", original=path)).get(code, [])
+    def levels(values):
+        return tuple((list(values) + ["NoSymbol"] * 4)[:4])
+    if levels(actual) != levels(wanted):
+        raise ValueError(f"<{code}>: XKB no conserva los niveles solicitados ({', '.join(actual) or 'sin símbolo'}).")
+    if tuple(actual[4:]) != tuple(original[4:]):
+        raise ValueError(f"<{code}>: la edición alteraría niveles especiales superiores a los cuatro editables.")

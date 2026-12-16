@@ -34,7 +34,8 @@ def make_key(factory, code, fallback, width, height, zoom):
 
 def append_rows(parent, rows, zoom, factory):
     for row in rows:
-        line = Gtk.Box(spacing=zoom.px(6))
+        line = Gtk.Box()
+        zoom.spacing(line, 6)
         line.set_halign(Gtk.Align.CENTER)
         parent.pack_start(line, False, False, 0)
         for code, fallback, width in row:
@@ -42,17 +43,20 @@ def append_rows(parent, rows, zoom, factory):
 
 
 def populate(canvas, rows, functions, keypad, zoom, factory):
-    canvas.set_spacing(zoom.px(6))
+    zoom.begin_geometry()
+    zoom.spacing(canvas, 6)
     append_rows(canvas, physical_keys.wrap_key_items(functions, rows), zoom, factory)
-    body = Gtk.Box(spacing=zoom.px(18))
+    body = Gtk.Box()
+    zoom.spacing(body, 18)
     body.set_halign(Gtk.Align.CENTER)
     canvas.pack_start(body, False, False, 0)
-    main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=zoom.px(6))
+    main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    zoom.spacing(main, 6)
     body.pack_start(main, False, False, 0)
     append_rows(main, rows, zoom, factory)
     if keypad:
-        pad = Gtk.Grid(column_spacing=zoom.px(6), row_spacing=zoom.px(6),
-                       column_homogeneous=True, row_homogeneous=True)
+        pad = Gtk.Grid(column_homogeneous=True, row_homogeneous=True)
+        zoom.spacing(pad, 6, grid=True)
         pad.set_valign(Gtk.Align.START)
         body.pack_start(pad, False, False, 0)
         for code, fallback, col, row, width, height in physical_keys.KEYPAD:

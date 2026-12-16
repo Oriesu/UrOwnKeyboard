@@ -4,6 +4,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk
 
 MIN_ZOOM, MAX_ZOOM = 50, 150
+ZOOM_STEP = 2.5
 
 
 def zoom_value(current, step):
@@ -14,8 +15,10 @@ class KeyboardZoom:
     def __init__(self, redraw):
         self.percent = 100
         self.redraw = redraw
+        self.sizes = []
+        self.spacings = []
         self.controls = Gtk.Box(spacing=4)
-        for label, change in (("−", -1), ("100%", None), ("+", 1)):
+        for label, change in (("−", -ZOOM_STEP), ("100%", None), ("+", ZOOM_STEP)):
             button = Gtk.Button(label=label)
             button.connect("clicked", lambda _, n=change: self.change(n))
             button.set_tooltip_text("Ctrl+− / Ctrl++ · Ctrl+0 · Ctrl+rueda sobre el teclado")
@@ -37,13 +40,37 @@ class KeyboardZoom:
         new = 100 if step is None else zoom_value(self.percent, step)
         if new != self.percent:
             self.percent = new
-            self.reset.set_label(f"{new}%")
+            self.reset.set_label(f"{new:g}%".replace(".", ","))
             self.update_style()
-            self.redraw()
+            if self.sizes:
+                # The shared rows are independent of zoom; resize in place
+                # rather than rebuilding every key and recalculating shortcuts.
+                for button, width, height in self.sizes:
+                    button.set_size_request(self.px(width), self.px(height))
+                for widget, spacing, grid in self.spacings:
+                    self.apply_spacing(widget, spacing, grid)
+            else:
+                self.redraw()
             if hasattr(self, "viewport"):
                 self.viewport.grab_focus()
 
+    def begin_geometry(self):
+        self.sizes.clear()
+        self.spacings.clear()
+
+    def apply_spacing(self, widget, spacing, grid):
+        if grid:
+            widget.set_column_spacing(self.px(spacing))
+            widget.set_row_spacing(self.px(spacing))
+        else:
+            widget.set_spacing(self.px(spacing))
+
+    def spacing(self, widget, spacing, *, grid=False):
+        self.spacings.append((widget, spacing, grid))
+        self.apply_spacing(widget, spacing, grid)
+
     def style(self, button, width, height):
+        self.sizes.append((button, width, height))
         button.get_style_context().add_provider(self.provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
         button.set_size_request(self.px(width), self.px(height))
         button.connect("key-press-event", self.key_press)
@@ -60,9 +87,9 @@ class KeyboardZoom:
             return False
         key = Gdk.keyval_name(event.keyval)
         if key in ("plus", "equal", "KP_Add"):
-            self.change(1)
+            self.change(ZOOM_STEP)
         elif key in ("minus", "KP_Subtract"):
-            self.change(-1)
+            self.change(-ZOOM_STEP)
         elif key in ("0", "KP_0"):
             self.change(None)
         else:
@@ -73,13 +100,13 @@ class KeyboardZoom:
         if not event.state & Gdk.ModifierType.CONTROL_MASK:
             return False
         if event.direction == Gdk.ScrollDirection.UP:
-            self.change(1)
+            self.change(ZOOM_STEP)
         elif event.direction == Gdk.ScrollDirection.DOWN:
-            self.change(-1)
+            self.change(-ZOOM_STEP)
         elif event.direction == Gdk.ScrollDirection.SMOOTH:
             _, _, dy = event.get_scroll_deltas()
             if dy:
-                self.change(-1 if dy > 0 else 1)
+                self.change(-ZOOM_STEP if dy > 0 else ZOOM_STEP)
         else:
             return False
         return True

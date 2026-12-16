@@ -52,9 +52,10 @@ class GtkGeometryTests(unittest.TestCase):
         hardware = {"FK01", "FK13", "FK19", "I179"}
         symbols = {"FK01": ["F1"] * 4, "FK13": ["XF86Tools"], "I179": ["XF86Tools"]}
         window = Gtk.Window()
-        panel = shortcut_editor.ShortcutPanel(window, positions={"AC01"},
-            functions=physical_keys.function_row(hardware, symbols=symbols),
-            keypad=False, original_symbols=symbols, hardware=hardware)
+        with patch.object(physical_keys, "native_special_editability", return_value=frozenset()):
+            panel = shortcut_editor.ShortcutPanel(window, positions={"AC01"},
+                functions=physical_keys.function_row(hardware, symbols=symbols),
+                keypad=False, original_symbols=symbols, hardware=hardware)
         window.add(panel)
         try:
             self.assertEqual(panel.keys["F1"].get_label(), "F1")
@@ -73,13 +74,16 @@ class GtkGeometryTests(unittest.TestCase):
         window.add(panel)
         try:
             self.assertEqual(len(panel.keys["A"].get_label().splitlines()), 2)
-            before = panel.keys["A"].get_size_request()
+            same_key = panel.keys["A"]
+            before = same_key.get_size_request()
             panel.zoom.controls.get_children()[0].clicked()
-            self.assertEqual(panel.zoom.percent, 99)
+            self.assertEqual(panel.zoom.percent, 97.5)
+            self.assertEqual(panel.zoom.reset.get_label(), "97,5%")
             panel.zoom.controls.get_children()[2].clicked()
             self.assertEqual(panel.zoom.percent, 100)
             panel.zoom.change(-20)
             after = panel.keys["A"].get_size_request()
+            self.assertIs(panel.keys["A"], same_key)
             self.assertLess(after.width, before.width)
             self.assertLess(after.height, before.height)
             self.assertEqual(panel.positions, {"AC01"})

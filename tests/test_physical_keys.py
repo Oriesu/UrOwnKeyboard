@@ -190,8 +190,15 @@ class HardwareGeometryTests(unittest.TestCase):
                    "I179": ["XF86Tools"], "I180": ["XF86Launch7"],
                    "AC01": ["XF86Tools"]}
         hardware = {"FK01", "FK13", "FK19", "I179", "AC01"}
-        self.assertEqual([item[0] for item in k.function_row(hardware, symbols=mapping)],
-                         ["FK01", "FK13", "FK19", "I179"])
+        with patch.object(k, "native_special_editability", return_value=frozenset()):
+            self.assertEqual([item[0] for item in k.function_row(hardware, symbols=mapping)],
+                             ["FK01", "FK13", "FK19"])
+            self.assertEqual(k.function_groups(hardware, symbols=mapping)["FK13"], ("FK13", "I179"))
+        with patch.object(k, "native_special_editability", return_value=frozenset({"I179"})):
+            self.assertEqual([item[0] for item in k.function_row(hardware, symbols=mapping)],
+                             ["FK01", "FK13", "FK19", "I179"])
+        with patch.object(k, "native_special_editability", return_value=None):
+            self.assertIn("I179", k.function_groups(hardware, symbols=mapping))
         self.assertEqual(k.function_key_legend("FK01", mapping["FK01"]), "F1")
         self.assertEqual(k.function_key_legend("FK13", mapping["FK13"]), "FK13\nTools")
         self.assertEqual(k.function_key_legend("FK19", mapping["FK19"]), "FK19\n—")

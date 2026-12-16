@@ -60,7 +60,8 @@ class ReferencesTests(unittest.TestCase):
     def test_shared_numeric_punctuation_and_iso_across_references(self):
         for ref in ("qwerty", "qwertz", "azerty", "es", "us+dvorak", "ru", "gr",
                     "fr+bepo", "jp", "ara", "il", "in", "th", "ua",
-                    "ru+phonetic", "gb+extd", "latam", "br", "es+cat", "es+nodeadkeys"):
+                    "ru+phonetic", "gb+extd", "latam", "br", "es+cat", "es+nodeadkeys",
+                    "us+colemak", "de+neo"):
             if ref not in references.catalogue():
                 continue
             with self.subTest(reference=ref):
@@ -88,6 +89,11 @@ class ReferencesTests(unittest.TestCase):
                         b"+uok_test(uok_shortcuts_1):2+uok_test(uok_shortcuts_2):3+es:4", b"")
                     with compiler.xkb.Keymap(source) as km, compiler.xkb.Keymap(base_source) as base:
                         compiler.verify_shared(km, cfg, manifest)
+                        if references.nonstandard_caps(ref):
+                            compiler.verify_isolated_reference(km, cfg, manifest)
+                            self.assertNotIn(f'include "{references.include(ref)}"', symbols)
+                            self.assertEqual(km.sample("CAPS", (False,) * 6, 0),
+                                             base.sample("CAPS", (False,) * 6, 0))
                         # Compare unaffected keys AND remapped positions on other
                         # layers to the real reference, including Caps and Shift.
                         for state in compiler.xkb.STATES:
@@ -112,6 +118,16 @@ class ReferencesTests(unittest.TestCase):
                         self.assertEqual(km.sample("AE01", alt, 1)[0], "minus")
                         self.assertEqual(km.sample("AC10", alt, 1)[0], "3")
                         self.assertEqual(km.sample("AC06", (False,) * 6, 0)[0], "d")
+
+    @unittest.skipUnless("de+neo" in references.catalogue(), "no Neo reference")
+    def test_nonstandard_reference_gets_local_types_even_without_overrides(self):
+        config, _ = b.project({"version": 2, "reference": "de+neo", "rules": {}})
+        original = 'default xkb_symbols "basic" { include "es" };'
+        symbols, manifest, _ = compiler.build(original, config, False, sid="uok_test")
+        self.assertIn("UOK_ISO_", symbols)
+        self.assertNotIn('include "de(neo)"', symbols)
+        self.assertIsNotNone(compiler.publication_types(config, "uok_test"))
+        self.assertEqual(manifest["states"]["ctrl+altgr"], 0)
 
     def test_unsupported_is_separate(self):
         data = {"version": 2, "reference": "qwerty",
