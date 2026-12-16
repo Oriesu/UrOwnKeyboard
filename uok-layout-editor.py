@@ -22,7 +22,9 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk
 from uok_xkb_symbols import keysym_to_text, text_to_keysym, validate_keysym_text, SPECIAL_KEYSYMS
 from uok_xkb_sources import load_xkb_sources, source_id_to_include, layout_label
-from uok_backends.session import desktop_text
+from uok_backends.session import desktop_text, is_gnome_wayland
+from uok_backends import profile_store, profile_inventory, user_xkb, shortcut_editor
+from uok_xkb_sources import include_to_source_id
 
 HOME = Path.home()
 CONFIG = HOME / ".config" / "teclado-indicador"
@@ -991,9 +993,6 @@ class UokLayoutEditor(Gtk.Window):
         save_btn = Gtk.Button(label="Añadir configuración")
         save_btn.connect("clicked", self.on_save)
         header.pack_start(save_btn, False, False, 0)
-        shortcuts = Gtk.Button(label="Atajos del perfil…")
-        shortcuts.connect("clicked", self.edit_profile_shortcuts)
-        header.pack_start(shortcuts, False, False, 0)
         # Separador redimensionable teclado/atajos.
         right_paned = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
         right_paned.set_wide_handle(True)
@@ -1032,23 +1031,26 @@ class UokLayoutEditor(Gtk.Window):
             scrolled.add_with_viewport(self.keyboard_outer)
         except AttributeError:
             scrolled.add(self.keyboard_outer)
-        self.keyd_editor = self.build_keyd_editor()
-        self.keyd_editor.set_hexpand(True)
-        self.keyd_editor.set_vexpand(True)
-        right_paned.pack1(scrolled, resize=True, shrink=False)
-        right_paned.pack2(self.keyd_editor, resize=True, shrink=False)
+        self.shortcut_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.shortcut_panel = None
+        self.shortcut_profile_id = None
+        self.connect("delete-event", lambda *_: not self.can_leave_shortcuts())
+        right_paned.pack1(scrolled, resize=True, shrink=True)
+        right_paned.pack2(self.shortcut_slot, resize=True, shrink=True)
+        self.show_shortcuts(None, self.include_name)
         # Posiciones iniciales tras mostrar la ventana. Si se ponen antes,
         # GTK puede ignorarlas porque todavía no conoce el tamaño real.
         def set_initial_paned_positions():
             root_paned.set_position(150)
             allocation = right_paned.get_allocation()
             if allocation.height > 0:
-                right_paned.set_position(max(220, allocation.height - 175))
+                right_paned.set_position(max(220, allocation.height - 265))
             else:
                 right_paned.set_position(445)
             return False
         Gdk.threads_add_idle(0, set_initial_paned_positions)
         self.draw_keyboard()
+        self.select_source(self.owned_sources.get(include_to_source_id(self.include_name), self.include_name))
         self.show_all()
 
     def build_sources_sidebar(self):
@@ -1076,7 +1078,7 @@ class UokLayoutEditor(Gtk.Window):
         outer.pack_start(scrolled, True, True, 0)
         self.sources_list = Gtk.ListBox()
         self.sources_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
-        self.sources_list.connect("row-selected", self.on_source_row_selected)
+        self.select_handler = self.sources_list.connect("row-selected", self.on_source_row_selected)
         scrolled.add(self.sources_list)
         self.rebuild_sources_list()
         return outer
@@ -1142,6 +1144,10 @@ class UokLayoutEditor(Gtk.Window):
             self.source_items = uok_editor_merge_mate_gsettings_layouts(self.source_items)
         except Exception:
             pass
+        profiles = profile_store.load_profiles()
+        native = [("xkb", i["source_id"]) for i in self.source_items if i.get("section") != "UOK"]
+        _, grouped = profile_inventory.grouped_sources(native, profiles)
+        self.owned_sources = {source[2]: profile["id"] for profile, source in grouped if source}
         for child in list(self.sources_list.get_children()):
             self.sources_list.remove(child)
         query = self.sources_search.get_text().strip() if hasattr(self, "sources_search") else ""
@@ -1149,7 +1155,8 @@ class UokLayoutEditor(Gtk.Window):
         for section in sections:
             items = [item
                 for item in self.source_items
-                if item.get("section") == section and self.source_matches_filter(item, query)]
+                if item.get("section") == section and self.source_matches_filter(item, query)
+                and (section == "UOK" or item["source_id"] not in self.owned_sources)]
             if not items:
                 continue
             self.sources_list.add(self.make_section_row(section))
@@ -1166,7 +1173,23 @@ class UokLayoutEditor(Gtk.Window):
         item = getattr(row, "uok_source_item", None)
         if not item:
             return
-        self.load_source_item(item)
+        if not self.load_source_item(item):
+            self.select_source(self.shortcut_profile_id or self.include_name, silent=True)
+
+    def select_source(self, name, silent=False):
+        if silent:
+            self.sources_list.handler_block(self.select_handler)
+        try:
+            target = next((r for r in self.sources_list.get_children()
+                           if hasattr(r, "uok_source_item") and
+                           name in (r.uok_source_item.get("source_id"), r.uok_source_item.get("include"))), None)
+            if target is not None:
+                self.sources_list.select_row(target)
+            else:
+                self.sources_list.unselect_all()
+        finally:
+            if silent:
+                self.sources_list.handler_unblock(self.select_handler)
 
     def load_source_item(self, item):
         include = item.get("include", "") or item.get("source_id", "") or item.get("id", "")
@@ -1176,7 +1199,7 @@ class UokLayoutEditor(Gtk.Window):
         # Para perfiles UOK/importados no basta con leer el archivo crudo:
         # suele ser un wrapper con include "...", y puede contener pocas o
         # ninguna tecla redefinida. Compilamos primero el layout completo.
-        self.shortcut_profile_id = item.get("source_id") if is_uok_item else None
+        profile_id = item.get("source_id") if is_uok_item else None
         if is_uok_item and include:
             text = xkb_dump_from_include(include)
         if not text and is_uok_item:
@@ -1194,12 +1217,17 @@ class UokLayoutEditor(Gtk.Window):
         if not parsed:
             self.message("No se pudieron leer las teclas","La fuente se ha cargado, pero no se han encontrado símbolos XKB editables.",Gtk.MessageType.ERROR)
             return
+        if not self.can_leave_shortcuts():
+            return False
+        self.shortcut_profile_id = profile_id
+        self.show_shortcuts(profile_id, item.get("label") or include)
         self.base_symbols = parsed
         self.include_name = include
         self.changes.clear()
         self.buttons.clear()
         self.base_label.set_text(f"Base: {self.include_name}")
         self.draw_keyboard()
+        return True
 
     def base_for_code(self, code):
         base = list(self.base_symbols.get(code, []))[:4]
@@ -1836,7 +1864,7 @@ class UokLayoutEditor(Gtk.Window):
     def warn_if_no_changes(self):
         if self.changes or self.keyd_shortcuts or self.keyd_block_all_shortcuts:
             return True
-        self.message("No hay cambios", "Edita alguna tecla o añade algún atajo keyd antes de guardar.")
+        self.message("No hay cambios", "Edita una tecla o personaliza los atajos de la distribución.")
         return False
 
     def on_export_xkb(self, _button):
@@ -1856,12 +1884,33 @@ class UokLayoutEditor(Gtk.Window):
             Path(filename).write_text(content, encoding="utf-8")
             self.message("XKB exportado", filename)
 
-    def edit_profile_shortcuts(self, _button):
-        from uok_backends.shortcut_editor import open_editor
-        open_editor(self, getattr(self, "shortcut_profile_id", None))
+    def can_leave_shortcuts(self):
+        return (not self.shortcut_panel or not self.shortcut_panel.dirty or
+                shortcut_editor.message(self, "¿Descartar los cambios de atajos sin guardar?", True, "Descartar"))
+
+    def show_shortcuts(self, profile_id, name):
+        for child in self.shortcut_slot.get_children():
+            child.destroy()
+        self.shortcut_panel = None
+        self.keyd_shortcuts = []
+        self.keyd_block_all_shortcuts = False
+        profile = next((p for p in profile_store.load_profiles() if p["id"] == profile_id), None)
+        try:
+            panel = shortcut_editor.ShortcutPanel(self, profile, name, lambda: self.on_save(None))
+            self.shortcut_panel = panel
+            if not is_gnome_wayland():
+                panel.notebook.append_page(self.build_keyd_editor(), Gtk.Label(label="keyd · X11"))
+            self.shortcut_slot.pack_start(panel, True, True, 0)
+        except (ValueError, user_xkb.PublicationError, KeyError) as exc:
+            self.shortcut_slot.add(Gtk.Label(label=str(exc), wrap=True))
+        self.shortcut_slot.show_all()
 
     def on_save(self, _button):
-        if not self.warn_if_no_changes():
+        panel = self.shortcut_panel
+        if panel and panel.profile and panel.dirty and not self.changes:
+            panel.save()
+            return
+        if not (panel and panel.dirty) and not self.warn_if_no_changes():
             return
         name = self.layout_name()
         content = self.build_xkb(name)
@@ -1878,7 +1927,24 @@ class UokLayoutEditor(Gtk.Window):
             keyd_file = temp_dir / "keyd.conf"
             keyd_file.write_text(keyd_content, encoding="utf-8")
             cmd.extend(["--keyd", str(keyd_file)])
-        result = subprocess.run(cmd,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        if panel and (panel.dirty or panel.data["rules"] or panel.data["reference"] != "original"):
+            options = temp_dir / "shortcuts.json"
+            options.write_text(json.dumps(panel.data), encoding="utf-8")
+            cmd.extend(["--shortcuts", str(options), "--print-id"])
+        try:
+            result = subprocess.run(cmd,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        finally:
+            import shutil
+            shutil.rmtree(temp_dir)
+        if result.returncode == 0 and "--print-id" in cmd:
+            created = result.stdout.strip()
+            panel.original = shortcut_editor.b.decode(panel.data)
+            self.source_items = load_xkb_sources(CURRENT_PROFILE, CONFIG / "profiles")
+            self.sources_search.set_text("")
+            self.rebuild_sources_list()
+            self.select_source(created)
+            self.message("Distribución guardada con sus atajos", created)
+            return
         raw_lines = []
         for part in (result.stdout, result.stderr):
             if part:

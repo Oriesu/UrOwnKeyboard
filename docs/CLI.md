@@ -174,11 +174,15 @@ si GNOME sigue usando una versión anterior.
 
 ## Acciones, secuencias y macros
 
-En el editor, abre «Atajos del perfil…» y elige una configuración guardada.
+En el editor selecciona una distribución en la barra lateral. Debajo del
+teclado encontrarás sus atajos. «Guardar atajos» actualiza el perfil existente.
+Sobre una fuente del sistema, «Crear copia UOK» guarda una configuración
+nueva con el nombre indicado arriba. La distribución del sistema queda intacta.
+La CLI admite también `uok import --name N --xkb archivo --shortcuts atajos.json`.
 También puedes abrirla directamente con `uok shortcuts edit ID`. El teclado
 muestra posiciones físicas QWERTY. Selecciona la entrada, elige una acción
 o escribe una salida y aplica el cambio al borrador. Puedes preparar varias
-filas antes de guardar el perfil. «Nuevo» limpia los campos de edición.
+filas antes de guardar el perfil. En «Opciones» puedes importar, exportar o simular.
 
 ```bash
 uok shortcuts catalog

@@ -246,12 +246,26 @@ def cmd_import(args):
         keyd_file = Path(args.keyd).expanduser().resolve()
         if not keyd_file.exists():
             raise SystemExit(f"keyd file does not exist: {keyd_file}")
+    options = getattr(args, "shortcuts", None)
+    if options:
+        from uok_backends import bindings
+        try:
+            live, drafts = bindings.project(bindings.parse_json(Path(options).read_text(encoding="utf-8")))
+        except (ValueError, OSError) as exc:
+            raise SystemExit(str(exc))
     duplicate = find_duplicate(xkb_file, keyd_file)
     if duplicate:
+        if options:
+            raise SystemExit("Ya existe esta distribución. Edita sus atajos en " + duplicate["name"])
         print(f"This configuration already exists: {duplicate['id']} — {duplicate['name']}")
         return
     base_id = safe_id(name)
     layout_id = unique_layout_id(base_id)
+    if options and (live["bindings"] or live["reference"] != "original"):
+        try:
+            user_xkb.publication_data({"id": layout_id, "xkb_file": str(xkb_file), "shortcuts": live})
+        except (OSError, user_xkb.PublicationError) as exc:
+            raise SystemExit(str(exc))
     dest_xkb = USER_XKB / layout_id
     shutil.copyfile(xkb_file, dest_xkb)
     dest_keyd = None
@@ -268,8 +282,16 @@ def cmd_import(args):
     profile = {"type":"imported-profile","id":layout_id,"name":name,"xkb_file":str(dest_xkb)}
     if dest_keyd:
         profile["keyd_conf"] = str(dest_keyd)
+    if options:
+        if live["bindings"] or live["reference"] != "original":
+            profile["shortcuts"] = live
+        if drafts:
+            profile["shortcut_drafts"] = drafts
     profile_file = PROFILES / f"{layout_id}.json"
     profile_file.write_text(json.dumps(profile, indent=2, ensure_ascii=False))
+    if getattr(args, "print_id", False):
+        print(layout_id)
+        return
     if is_gnome_wayland():
         print("Profile saved locally. Use uok publish " + layout_id + " to test user XKB publication.")
     suffix = " with keyd" if dest_keyd else ""
@@ -837,6 +859,8 @@ Command-specific help:
     p.add_argument("--name", required=True, help="Visible configuration name")
     p.add_argument("--xkb", required=True, help="XKB file / symbols")
     p.add_argument("--keyd", help="keyd file.conf opcional")
+    p.add_argument("--shortcuts", help="Atajos del nuevo perfil (JSON)")
+    p.add_argument("--print-id", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_import)
     p = sub.add_parser("activate", help="Activate a UOK configuration or a detected system source")
     p.add_argument("profile", help="UOK configuration ID/name, system source id, label or index")
