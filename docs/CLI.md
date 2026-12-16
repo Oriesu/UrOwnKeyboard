@@ -207,14 +207,25 @@ editar una tecla de función o multimedia, UOK comprueba el orden de carga
 XKB y que una modificación del perfil no quede sobrescrita por inet(evdev)
 ni altere niveles superiores. No modifica firmware, controladores ni archivos
 globales. El zoom de cada vista cambia en pasos del 2,5 % y redimensiona las
-teclas existentes sin reconstruirlas.
+teclas existentes sin reconstruirlas. Los controles «Caps» y «Num» del
+panel de atajos simulan Caps Lock y Num Lock sin alterar el estado de la
+sesión ni la combinación que se está editando. La salida se consulta en
+un estado XKB aislado: contempla tipos no convencionales, símbolos de
+función y teclado numérico. Si no puede verificarse, el tooltip distingue
+el nivel nominal de la salida real. Los remapeos y borradores se muestran
+como previsiones, no como prueba de ejecución global.
 
 Las referencias que asignan otro símbolo a la tecla física CAPS (como
 Colemak y Neo) generan grupos de referencia aislados con tipos XKB locales
 para las posiciones alfanuméricas. La distribución original conserva sus
-modificadores. Se comprueban símbolos y modificadores antes de publicar;
+modificadores. Se comprueban símbolos y modificadores de todas las posiciones alfanuméricas
+no sobrescritas en cada estado de referencia antes de publicar;
 las publicaciones antiguas de estas referencias requieren regeneración.
 La validación de una sesión y un dispositivo real sigue siendo necesaria.
+Para auditar los mapas instalados sin publicar nada:
+`python3 -m uok_backends.references --all-states` (opcionalmente
+`--reference es --reference de+neo`). Esta auditoría no certifica
+la activación de atajos ni la editabilidad del teclado numérico.
 Selecciona la entrada, elige una acción
 o escribe una salida y aplica el cambio al borrador. Puedes preparar varias
 filas antes de guardar el perfil. En «Opciones» puedes importar, exportar o simular.

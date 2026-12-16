@@ -139,7 +139,7 @@ class Keymap:
             raise ValueError("Cannot resolve keysym")
         return buffer.value.decode()
 
-    def sample(self, key, state, group=0, *, logical_lock=False):
+    def sample(self, key, state, group=0, *, logical_lock=False, numlock=False):
         lib = self.lib
         code = lib.xkb_keymap_key_by_name(self.map, key.encode())
         if code == 0xffffffff:
@@ -156,6 +156,14 @@ class Keymap:
                         raise ValueError("Missing logical Lock modifier")
                     locked = 1 << index
                 lib.xkb_state_update_mask(current, 0, 0, locked, 0, 0, group)
+            if numlock:
+                # Replay Num Lock only in this isolated state. The live
+                # desktop, its LEDs and modifier locks are not affected.
+                numkey = lib.xkb_keymap_key_by_name(self.map, b"NMLK")
+                if numkey == 0xffffffff:
+                    raise ValueError("Missing Num Lock key")
+                lib.xkb_state_update_key(current, numkey, 1)
+                lib.xkb_state_update_key(current, numkey, 0)
             for mod, on, physical in zip(MODS, state, ("LFSH", "CAPS", "LCTL", "LALT", "LWIN", "RALT")):
                 if on and not (logical_lock and mod == "Lock"):
                     mod_key = lib.xkb_keymap_key_by_name(self.map, physical.encode())

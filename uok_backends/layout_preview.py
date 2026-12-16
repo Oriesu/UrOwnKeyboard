@@ -60,30 +60,108 @@ def parse_symbols(text):
     return result
 
 
+def key_outputs(text, codes, modifiers, *, caps_lock=False, num_lock=False):
+    """Inspect actual XKB types in an isolated state, never the live desktop."""
+    return dict(_key_outputs(text, tuple(sorted(codes)), tuple(sorted(modifiers)),
+                             bool(caps_lock), bool(num_lock)))
+
+
 def function_outputs(text, codes, modifiers):
-    """Inspect an isolated XKB state, not the live desktop or a key event."""
-    return dict(_function_outputs(text, tuple(sorted(codes)), tuple(sorted(modifiers))))
+    """Compatibility entry point for the earlier function-key preview."""
+    return key_outputs(text, codes, modifiers)
 
 
 @lru_cache(maxsize=32)
-def _function_outputs(text, codes, modifiers):
+def _key_outputs(text, codes, modifiers, caps_lock, num_lock):
     if not text:
         return ()
     from .shortcut_layers import Keymap
     mods = set(modifiers)
-    state = ("shift" in mods, False, "ctrl" in mods, "alt" in mods,
+    state = ("shift" in mods, caps_lock, "ctrl" in mods, "alt" in mods,
              "super" in mods, "altgr" in mods)
     result = {}
     try:
         with Keymap(text.encode()) as keymap:
             for code in codes:
                 try:
-                    result[code] = keymap.sample(code, state)[0]
+                    result[code] = keymap.sample(code, state, logical_lock=True, numlock=num_lock)[0]
                 except ValueError:
                     continue
     except (OSError, ValueError):
         pass
     return tuple(result.items())
+
+
+def shortcut_previews(data, text, key_names, symbols, modifiers, *,
+                      caps_lock=False, num_lock=False, drafts=()):
+    """Predict displayed symbols, distinguishing the base map from staged rules.
+
+    Modifiers and locks affect only this preview. Locks never become shortcut
+    triggers. A draft can be simulated but is not a native XKB assignment.
+    """
+    from . import bindings as b, physical_keys
+    modifiers = tuple(modifiers)
+    mods = set(modifiers)
+    original = key_outputs(text, key_names.values(), mods, caps_lock=caps_lock, num_lock=num_lock)
+    reference = {}
+    ref = data["reference"]
+    reference_active = (ref != "original" and "altgr" not in mods
+                        and bool(mods & {"ctrl", "alt", "super"}))
+    if reference_active:
+        try:
+            # Compile the actual reference types, including Num Lock.
+            source = b.model.references.source(ref)
+            positions = set(key_names.values()) & physical_keys.supported_positions()
+            reference = key_outputs(source, positions, mods, caps_lock=caps_lock, num_lock=num_lock)
+        except (KeyError, OSError, ValueError):
+            pass
+    result = {}
+    for alias, code in key_names.items():
+        src = b.chord("+".join(list(modifiers) + [alias]), first=False)
+        verified = code in original
+        nominal = b.original_level(symbols.get(code, ()), mods)
+        base = original.get(code, nominal)
+        manual = data["rules"].get(src)
+        automatic = b.automatic(data, src) if manual is None else None
+        val = manual or automatic
+        output, kind = base, "original"
+        if manual is not None:
+            if src in drafts:
+                output = (manual.split("+")[-1] if "+" in manual and "," not in manual else "…")
+                kind = "draft"
+            else:
+                try:
+                    output = b.manual_shortcuts.target_symbol(manual.split("+")[-1],
+                                    "shift" in mods, caps_lock)
+                    kind = "remap"
+                except (ValueError, OSError):
+                    output, kind = None, "unverified"
+        elif reference_active and code in physical_keys.supported_positions():
+            if code in reference:
+                output, kind = reference[code], "reference"
+            else:
+                output = automatic.split("+")[-1] if automatic else None
+                kind = "unverified"
+        result[alias] = {"source": src, "binding": val, "original": base,
+                         "original_verified": verified, "output": output, "kind": kind}
+    return result
+
+
+def compact_symbol(symbol):
+    """Readable keycap label; retain the exact keysym in the tooltip."""
+    if symbol in (None, "", "NoSymbol", "VoidSymbol"):
+        return "—"
+    from .manual_shortcuts import target_character
+    try:
+        printable = target_character(symbol)
+    except (OSError, ValueError):
+        printable = None
+    if printable:
+        return printable
+    if symbol.startswith("KP_"):
+        return {"Prior": "PgUp", "Next": "PgDn", "Decimal": ".", "Separator": ","}.get(
+            symbol[3:], symbol[3:])
+    return symbol if len(symbol) <= 5 else "…"
 
 
 def verify_special_edit(source, code, wanted, original=()):

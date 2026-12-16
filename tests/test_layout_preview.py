@@ -56,6 +56,50 @@ class LayoutPreviewTests(unittest.TestCase):
         self.assertEqual(missing, {"NOT_A_KEY": "NoSymbol"})
 
     @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp unavailable")
+    def test_actual_lock_and_keypad_outputs(self):
+        import ctypes.util
+        if not ctypes.util.find_library("xkbcommon"):
+            self.skipTest("libxkbcommon unavailable")
+        text = layout_preview.compile_layout("es")
+        codes = {"AC01", "KP7"}
+        def sample(mods=(), **locks):
+            return layout_preview.key_outputs(text, codes, mods, **locks)
+        self.assertEqual(sample(), {"AC01": "a", "KP7": "KP_Home"})
+        self.assertEqual(sample(caps_lock=True, num_lock=True),
+                         {"AC01": "A", "KP7": "KP_7"})
+        self.assertEqual(sample({"shift"}, caps_lock=True, num_lock=True),
+                         {"AC01": "a", "KP7": "KP_Home"})
+        self.assertEqual(layout_preview.compact_symbol("KP_7"), "7")
+        self.assertEqual(layout_preview.compact_symbol("KP_Home"), "Home")
+
+    @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp unavailable")
+    def test_shortcut_preview_distinguishes_reference_and_draft(self):
+        import ctypes.util
+        from uok_backends import bindings as b
+        if not ctypes.util.find_library("xkbcommon"):
+            self.skipTest("libxkbcommon unavailable")
+        text = layout_preview.compile_layout("us(dvorak)")
+        # Use the actual persisted form rather than action names.
+        data = b.decode({"version": 2, "reference": "qwerty", "rules": {
+            "Ctrl+H": "Ctrl+Z", "Ctrl+F1": "Ctrl+F2"}})
+        _, drafts = b.split_rules(data)
+        names = {"H": "AC06", "S": "AC02", "F1": "FK01", "KP7": "KP7"}
+        symbols = layout_preview.parse_symbols(text)
+        result = layout_preview.shortcut_previews(data, text, names, symbols, ["ctrl"],
+                                                  caps_lock=True, num_lock=True, drafts=drafts)
+        self.assertEqual(result["H"]["original"], "D")
+        self.assertTrue(result["H"]["original_verified"])
+        self.assertEqual((result["H"]["output"], result["H"]["kind"]), ("Z", "remap"))
+        self.assertEqual(result["S"]["kind"], "reference")
+        self.assertEqual(result["S"]["output"], "S")
+        self.assertEqual(result["F1"]["kind"], "draft")
+        self.assertEqual(result["KP7"]["output"], "KP_7")
+        self.assertEqual(result["KP7"]["source"], "Ctrl+KP7")
+        fallback = layout_preview.shortcut_previews(data, "", names, symbols, [])
+        self.assertFalse(fallback["H"]["original_verified"])
+        self.assertEqual(fallback["H"]["kind"], "original")
+
+    @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp unavailable")
     def test_native_special_edit_is_checked_against_inet(self):
         from uok_backends import physical_keys as k
         symbols = layout_preview.parse_symbols(layout_preview.compile_layout("es"))

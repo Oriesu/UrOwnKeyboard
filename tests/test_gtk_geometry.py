@@ -92,3 +92,25 @@ class GtkGeometryTests(unittest.TestCase):
             self.assertEqual(panel.zoom.percent, 100)
         finally:
             window.destroy()
+
+    def test_lock_preview_does_not_change_shortcut_trigger(self):
+        import shutil
+        from uok_backends import shortcut_editor, layout_preview
+        if not shutil.which("xkbcomp"):
+            self.skipTest("xkbcomp unavailable")
+        text = layout_preview.compile_layout("es")
+        window = Gtk.Window()
+        panel = shortcut_editor.ShortcutPanel(window, positions={"AC01"}, functions=[],
+                                             keypad=True, original_symbols=layout_preview.parse_symbols(text),
+                                             original_keymap=text)
+        window.add(panel)
+        try:
+            self.assertEqual(panel.keys["A"].get_label().splitlines()[-1], "a")
+            panel.caps_preview.set_active(True)
+            panel.num_preview.set_active(True)
+            self.assertEqual(panel.keys["A"].get_label().splitlines()[-1], "A")
+            self.assertEqual(panel.keys["KP7"].get_label().splitlines()[-1], "7")
+            self.assertEqual(panel.physical("KP7"), "Ctrl+KP7")
+            self.assertEqual(panel.data["rules"], {})
+        finally:
+            window.destroy()

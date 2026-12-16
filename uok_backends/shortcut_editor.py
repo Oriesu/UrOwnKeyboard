@@ -102,7 +102,12 @@ class ShortcutPanel(Gtk.Box):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=4)
         self.mods = [Gtk.ToggleButton(label=name) for name in ("Ctrl", "Alt", "Super", "Shift", "AltGr")]
         self.mods[0].set_active(True)
-        controls = row(*self.mods, button("Restablecer capa…", self.reset_selected_layer))
+        self.caps_preview = Gtk.ToggleButton(label="Caps")
+        self.num_preview = Gtk.ToggleButton(label="Num")
+        self.caps_preview.set_tooltip_text("Simular Caps Lock en la vista; no modifica el sistema ni el atajo")
+        self.num_preview.set_tooltip_text("Simular Num Lock en la vista; no modifica el sistema ni el atajo")
+        controls = row(*self.mods, self.caps_preview, self.num_preview,
+                       button("Restablecer capa…", self.reset_selected_layer))
         self.zoom = keyboard_zoom.KeyboardZoom(self.redraw_geometry)
         controls.pack_end(self.zoom.controls, False, False, 0)
         page.pack_start(controls, False, False, 0)
@@ -130,6 +135,8 @@ class ShortcutPanel(Gtk.Box):
                            geometry=geometry)
         for mod in self.mods:
             mod.connect("toggled", self.refresh)
+        for lock in (self.caps_preview, self.num_preview):
+            lock.connect("toggled", lambda _: self.refresh_keys(b.split_rules(self.data)[1]))
         scroll.add(frame)
         self.notebook.append_page(page, Gtk.Label(label="Teclado físico"))
         tools = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=8)
@@ -407,40 +414,38 @@ class ShortcutPanel(Gtk.Box):
 
     def refresh_keys(self, drafts):
         mods = self.selected_modifiers()
-        function_outputs = layout_preview.function_outputs(
-            self.original_keymap, self.function_codes, mods)
+        previews = layout_preview.shortcut_previews(
+            self.data, self.original_keymap, self.key_names, self.original_symbols, mods,
+            caps_lock=self.caps_preview.get_active(), num_lock=self.num_preview.get_active(), drafts=drafts)
         for letter, key in self.keys.items():
-            src = self.physical(letter)
+            preview = previews[letter]
+            src, val = preview["source"], preview["binding"]
             key.set_sensitive("+" in src)
-            val = self.data["rules"].get(src) or b.automatic(self.data, src)
             name = self.key_names[letter]
             symbols = self.original_symbols.get(name, ())
-            original = b.original_level(symbols, mods)
-            def compact(symbol):
-                if not symbol:
-                    return "—"
-                return b.manual_shortcuts.target_character(symbol) or (symbol if len(symbol) <= 5 else "…")
+            original, output = preview["original"], preview["output"]
             suffix = "*" if src in self.data["rules"] else ""
             if src in drafts:
                 suffix += "†"
             if name in self.function_codes:
-                resolved = function_outputs.get(name)
-                output = (val.split("+")[-1] if val and "+" in val and "," not in val
-                          else "…" if val else resolved)
                 legend = physical_keys.function_key_legend(name, symbols, output=output)
-                # Keep the second line for a customized assignment even when
-                # its target matches the nominal F-number.
                 if suffix and "\n" not in legend:
                     legend += "\n" + physical_keys.shortcut_display(name)
                 key.set_label(legend + suffix)
-                tooltip = self.function_tooltip(name) + "\nSalida XKB de la capa: " + (
-                    "Sin símbolo" if resolved == "NoSymbol" else resolved or "No verificada") + (
-                    "\nRemapeo de atajos de función: solo simulación local")
+                tooltip = self.function_tooltip(name) + "\n"
             else:
-                label = (compact(val.split("+")[-1]) if val and "+" in val and "," not in val
-                         else "…" if val else compact(original))
-                key.set_label(physical_keys.shortcut_display(name) + "\n" + label + suffix)
-                tooltip = "Nivel XKB original (nominal): " + (original or "no disponible")
+                key.set_label(physical_keys.shortcut_display(name) + "\n" +
+                              layout_preview.compact_symbol(output) + suffix)
+                tooltip = ""
+            tooltip += ("Salida XKB original: " + (original or "Sin símbolo")
+                        if preview["original_verified"] else
+                        "Nivel nominal original (no verificado): " + (original or "no disponible"))
+            if preview["kind"] != "original":
+                kind = {"reference": "Referencia XKB simulada", "remap": "Remapeo previsto",
+                        "draft": "Simulación local", "unverified": "Salida no verificada"}[preview["kind"]]
+                tooltip += "\n" + kind + ": " + (output or "no disponible")
+            if name in self.function_codes:
+                tooltip += "\nRemapeo de atajos de función: solo simulación local"
             key.set_tooltip_text(src + " → " + b.describe(val or "Original")
                                  + "\n" + tooltip
                                  + ("\n* personalizada" if suffix else "")

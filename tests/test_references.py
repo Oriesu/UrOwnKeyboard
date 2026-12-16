@@ -89,8 +89,8 @@ class ReferencesTests(unittest.TestCase):
                         b"+uok_test(uok_shortcuts_1):2+uok_test(uok_shortcuts_2):3+es:4", b"")
                     with compiler.xkb.Keymap(source) as km, compiler.xkb.Keymap(base_source) as base:
                         compiler.verify_shared(km, cfg, manifest)
+                        compiler.verify_reference(km, cfg, manifest)
                         if references.nonstandard_caps(ref):
-                            compiler.verify_isolated_reference(km, cfg, manifest)
                             self.assertNotIn(f'include "{references.include(ref)}"', symbols)
                             self.assertEqual(km.sample("CAPS", (False,) * 6, 0),
                                              base.sample("CAPS", (False,) * 6, 0))
@@ -186,3 +186,10 @@ class ReferencesTests(unittest.TestCase):
                 return expected
         with self.assertRaisesRegex(ValueError, "Referencia qwerty.*Caps Lock.*publicación no es segura"):
             compiler.verify_shared(InconsistentMap(), config, manifest)
+
+    @unittest.skipUnless(ctypes.util.find_library("xkbcommon") and
+                         Path("/usr/share/X11/xkb/symbols/us").exists(), "no XKB")
+    def test_full_state_audit(self):
+        self.assertEqual(references.audit_states(["qwerty", "es", "missing-reference"]),
+                         {"qwerty": None, "es": None,
+                          "missing-reference": "compilation: 'missing-reference'"})

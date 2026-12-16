@@ -290,8 +290,8 @@ def verify_map(symbols, config, manifest, *, sid=SID, live=False):
         with xkb.Keymap(result.stdout) as km:
             if types:
                 verify_shared(km, config, manifest)
-                if config["reference"] != "original" and model.references.nonstandard_caps(config["reference"]):
-                    verify_isolated_reference(km, config, manifest)
+            if config["reference"] != "original":
+                verify_reference(km, config, manifest)
             for entry in config["bindings"]:
                 trigger = entry["trigger"]
                 mods = trigger["modifiers"]
@@ -340,8 +340,10 @@ def verify_shared(km, config, manifest):
                     f"(esperado {sample}, obtenido {actual}). La publicación no es segura.")
 
 
-def verify_isolated_reference(km, config, manifest):
-    """Validate all non-overridden alphabetic positions in isolated groups."""
+def verify_reference(km, config, manifest):
+    """Validate every unmodified alphanumeric key in all active reference states."""
+    if config["reference"] == "original":
+        return
     overridden = {(model.state_key(e["trigger"]["modifiers"]), e["trigger"]["key"])
                   for e in config["bindings"]}
     for state in xkb.STATES:
@@ -356,8 +358,11 @@ def verify_isolated_reference(km, config, manifest):
             if (mask, key) in overridden:
                 continue
             if km.sample(key, state, group) != samples[key]:
-                raise ValueError(f"Referencia {config['reference']}, {mask}, tecla {key}: "
-                                 "la referencia aislada altera el símbolo o los modificadores.")
+                lock_note = " + Caps Lock" if lock else ""
+                raise ValueError(f"Referencia {config['reference']}, {mask}{lock_note}, tecla {key}: "
+                                 f"la referencia altera el símbolo o los modificadores "
+                                 f"(esperado {samples[key]}, obtenido {km.sample(key, state, group)}). "
+                                 "La publicación no es segura.")
 
 
 # Only generated user publications carry this header. Original symbols stay

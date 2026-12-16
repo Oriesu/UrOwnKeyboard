@@ -43,7 +43,7 @@ def include(ref):
     return layout + ("(" + variant + ")" if variant else "")
 
 
-def _source(ref):
+def source(ref):
     return ('xkb_keymap { xkb_keycodes { include "evdev+aliases(qwerty)" }; '
             'xkb_types { include "complete" }; xkb_compatibility { include "complete" }; '
             'xkb_symbols { include "pc+' + include(ref) + '+inet(evdev)" }; };')
@@ -58,7 +58,7 @@ def samples(ref, state):
     """
     from .shortcut_layers import Keymap
     from .physical_keys import supported_positions
-    with Keymap(_source(ref).encode()) as km:
+    with Keymap(source(ref).encode()) as km:
         return {key: km.sample(key, state, logical_lock=True) for key in supported_positions()}
 
 
@@ -89,16 +89,60 @@ def audit_levels():
     return result
 
 
-if __name__ == "__main__":
-    results = audit_levels()
-    failures = {ref: reason for ref, reason in results.items() if reason is not None}
-    print(f"Normal/Shift: {len(results) - len(failures)}/{len(results)} available references")
-    for ref, reason in failures.items():
-        print(f"  {ref}: {reason}")
-    print("This audit does not certify publication or global shortcuts.")
+def audit_states(refs=None):
+    """Probe all 64 modifier states, plus each Num Lock state on keypad keys.
+
+    A successful probe is not proof that the reference can be published:
+    compilation of generated groups and live activation are separate checks.
+    """
+    from .shortcut_layers import Keymap, STATES
+    from .physical_keys import supported_positions
+    positions = sorted(supported_positions())
+    keypad = ("KP0", "KP1", "KP2", "KP3", "KP4", "KP5", "KP6", "KP7",
+              "KP8", "KP9", "KPDL", "KPAD", "KPSU", "KPMU", "KPDV", "KPEN")
+    result = {}
+    for ref in catalogue() if refs is None else refs:
+        if ref == "original":
+            continue
+        context = "compilation"
+        try:
+            with Keymap(source(ref).encode()) as km:
+                for state in STATES:
+                    for key in positions:
+                        context = f"{key}, state={state}"
+                        km.sample(key, state, logical_lock=True)
+                    for key in keypad:
+                        for num in (False, True):
+                            context = f"{key}, state={state}, NumLock={num}"
+                            km.sample(key, state, logical_lock=True, numlock=num)
+        except (KeyError, OSError, ValueError) as exc:
+            result[ref] = f"{context}: {exc}"
+        else:
+            result[ref] = None
+    return result
+
 
 @lru_cache(maxsize=32)
 def nonstandard_caps(ref):
     from .shortcut_layers import Keymap
-    with Keymap(_source(ref).encode()) as km:
+    with Keymap(source(ref).encode()) as km:
         return km.sample("CAPS", (False,) * 6)[0] != "Caps_Lock"
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Inspect local XKB reference maps")
+    parser.add_argument("--all-states", action="store_true", help="Probe modifier and keypad states")
+    parser.add_argument("--reference", action="append", choices=sorted(set(catalogue()) - {"original"}),
+                        help="Restrict the full-state audit to a reference (repeatable)")
+    args = parser.parse_args()
+    if args.reference and not args.all_states:
+        parser.error("--reference requires --all-states")
+    results = audit_states(args.reference) if args.all_states else audit_levels()
+    failures = {ref: reason for ref, reason in results.items() if reason is not None}
+    label = "Modifier and keypad states" if args.all_states else "Normal/Shift"
+    print(f"{label}: {len(results) - len(failures)}/{len(results)} available references")
+    for ref, reason in failures.items():
+        print(f"  {ref}: {reason}")
+    print("This audit does not certify publication or global shortcuts.")
+    raise SystemExit(bool(failures))
