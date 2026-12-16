@@ -287,7 +287,16 @@ def verify_map(symbols, config, manifest, *, sid=SID, live=False):
             capture_output=True, timeout=30)
         if result.returncode:
             raise ValueError("Manual shortcut keymap failed: " + result.stderr.decode(errors="replace")[:2000])
-        with xkb.Keymap(result.stdout) as km:
+        # Compile the same default source alone through the normal rules.
+        # Group 0 in a multi-group map can change because an additional
+        # layout modifies global modifier mappings or shared key types.
+        base = subprocess.run(
+            ["xkbcli", "compile-keymap", *includes, "--rules", "evdev", "--layout", sid],
+            capture_output=True, timeout=30)
+        if base.returncode:
+            raise ValueError("Original keymap failed: " + base.stderr.decode(errors="replace")[:2000])
+        with xkb.Keymap(result.stdout) as km, xkb.Keymap(base.stdout) as original:
+            verify_original(km, original)
             if types:
                 verify_shared(km, config, manifest)
             if config["reference"] != "original":
@@ -304,6 +313,34 @@ def verify_map(symbols, config, manifest, *, sid=SID, live=False):
                                                     ("super", "Super")) if mod in mods}
                 if symbol != expected or not required.issubset(preserved):
                     raise ValueError(f"{trigger}: compiled shortcut differs ({symbol}, {preserved})")
+
+
+def verify_original(km, original):
+    """Ensure normal/AltGr typing and keys outside the remappable block survive.
+
+    Validate group zero in every modifier state, including keypad and
+    function positions. A reference group may intentionally have different
+    keypad symbols (e.g. decimal separator); only group zero must match the
+    original. Num Lock is simulated independently, never in the session.
+    """
+    defined = set(original.keycodes().values())
+    alpha = physical_keys.supported_positions() & defined
+    keypad = physical_keys.KEYPAD_CODES & defined
+    functions = {key for key in defined if physical_keys.is_function(key)}
+    special = keypad | functions
+    for state in xkb.STATES:
+        shift, lock, ctrl, alt, super_, altgr = state
+        mask = model.state_key([m for m, on in zip(
+            model.MODIFIERS, (ctrl, alt, super_, shift, altgr)) if on])
+        for key in sorted(alpha | special):
+            for num in (False, True) if key in keypad else (False,):
+                expected = original.sample(key, state, numlock=num)
+                actual = km.sample(key, state, 0, numlock=num)
+                if actual != expected:
+                    raise ValueError(
+                        f"Mapa original, {key}, estado {mask or 'normal'}, "
+                        f"Caps Lock={lock}, Num Lock={num}: "
+                        f"esperado {expected}, obtenido {actual}. La publicación no es segura.")
 
 
 def verify_shared(km, config, manifest):

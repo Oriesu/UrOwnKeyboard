@@ -88,6 +88,7 @@ class ReferencesTests(unittest.TestCase):
                     base_source = source.replace(b"+uok_test(basic)", b"").replace(
                         b"+uok_test(uok_shortcuts_1):2+uok_test(uok_shortcuts_2):3+es:4", b"")
                     with compiler.xkb.Keymap(source) as km, compiler.xkb.Keymap(base_source) as base:
+                        compiler.verify_original(km, base)
                         compiler.verify_shared(km, cfg, manifest)
                         compiler.verify_reference(km, cfg, manifest)
                         if references.nonstandard_caps(ref):
@@ -193,3 +194,16 @@ class ReferencesTests(unittest.TestCase):
         self.assertEqual(references.audit_states(["qwerty", "es", "missing-reference"]),
                          {"qwerty": None, "es": None,
                           "missing-reference": "compilation: 'missing-reference'"})
+
+    def test_original_validation_detects_numlock_only_regression(self):
+        class Original:
+            def keycodes(self):
+                return {91: "KPDL"}
+            def sample(self, key, state, group=0, *, numlock=False):
+                return ("KP_Decimal" if numlock else "KP_Delete"), ()
+        class Changed(Original):
+            def sample(self, key, state, group=0, *, numlock=False):
+                return ("KP_Separator" if numlock else "KP_Delete"), ()
+        compiler.verify_original(Original(), Original())
+        with self.assertRaisesRegex(ValueError, "KPDL.*Num Lock=True"):
+            compiler.verify_original(Changed(), Original())

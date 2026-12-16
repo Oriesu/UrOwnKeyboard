@@ -219,8 +219,13 @@ Las referencias que asignan otro símbolo a la tecla física CAPS (como
 Colemak y Neo) generan grupos de referencia aislados con tipos XKB locales
 para las posiciones alfanuméricas. La distribución original conserva sus
 modificadores. Se comprueban símbolos y modificadores de todas las posiciones alfanuméricas
-no sobrescritas en cada estado de referencia antes de publicar;
-las publicaciones antiguas de estas referencias requieren regeneración.
+no sobrescritas en cada estado de referencia antes de publicar. Además se
+compara el grupo original compilado con el perfil sin grupos de atajos, en
+los 64 estados de modificadores y con/sin NumLock para el teclado numérico:
+no se permite alterar la escritura original, AltGr, el teclado numérico
+o las funciones del grupo original. Las referencias externas pueden tener
+símbolos numéricos distintos mientras está activa una capa de atajos.
+Las publicaciones antiguas de Colemak y Neo requieren regeneración.
 La validación de una sesión y un dispositivo real sigue siendo necesaria.
 Para auditar los mapas instalados sin publicar nada:
 `python3 -m uok_backends.references --all-states` (opcionalmente

@@ -100,6 +100,20 @@ class LayoutPreviewTests(unittest.TestCase):
         self.assertEqual(fallback["H"]["kind"], "original")
 
     @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp unavailable")
+    def test_keypad_reference_preview_does_not_hide_decimal_difference(self):
+        import ctypes.util
+        if not ctypes.util.find_library("xkbcommon"):
+            self.skipTest("libxkbcommon unavailable")
+        text = layout_preview.compile_layout("us")
+        data = {"version": 2, "reference": "qwertz", "rules": {}}
+        names = {"KPDL": "KPDL"}
+        result = layout_preview.shortcut_previews(data, text, names,
+            layout_preview.parse_symbols(text), ["ctrl"], num_lock=True)["KPDL"]
+        self.assertEqual(result["original"], "KP_Decimal")
+        self.assertEqual(result["output"], "KP_Separator")
+        self.assertEqual(result["kind"], "reference")
+
+    @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp unavailable")
     def test_native_special_edit_is_checked_against_inet(self):
         from uok_backends import physical_keys as k
         symbols = layout_preview.parse_symbols(layout_preview.compile_layout("es"))

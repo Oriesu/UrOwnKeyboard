@@ -1,0 +1,38 @@
+name: XKB and GTK tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:trixie
+            strict: ""
+          - image: debian:sid
+            strict: "--require-all"
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install test dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates python3 python3-gi \
+            gir1.2-gtk-3.0 x11-xkb-utils xkb-data libxkbcommon-tools \
+            xvfb xauth nodejs util-linux
+      - uses: actions/checkout@v4
+      - name: Run tests as an unprivileged user in a virtual X display
+        env:
+          STRICT_TESTS: ${{ matrix.strict }}
+        run: |
+          useradd --create-home --shell /bin/sh uok-ci
+          xkbcli --version
+          runuser -u uok-ci -- env HOME=/home/uok-ci PYTHONDONTWRITEBYTECODE=1 \
+            xvfb-run -a /usr/bin/python3 scripts/check-tests.py $STRICT_TESTS

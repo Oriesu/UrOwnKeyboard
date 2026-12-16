@@ -157,3 +157,16 @@ mapas que no reproducen los símbolos y modificadores previstos. No es un rechaz
 general de todas las configuraciones de esas dos referencias.
 
 Para renovar el indicador tras actualizar: `uok restart-indicator`. Si el menú sigue antiguo, cierra sesión y vuelve a entrar; `uok report` ejecuta el informe directamente sin depender del proceso del indicador.
+
+## Comprobaciones automatizadas
+
+`python3 scripts/check-tests.py` ejecuta la suite y enumera todas las pruebas
+omitidas. `--require-all` convierte cualquier omisión en fallo, para impedir
+que una ejecución sin GTK o sin xkbcli moderno parezca una integración completa.
+
+El flujo de GitHub Actions prepara Debian estable (Trixie) y Debian Sid con
+XKB, GTK 3 y una pantalla virtual Xvfb; ejecuta las pruebas como usuario sin
+privilegios. Sid exige cero omisiones para detectar una dependencia ausente
+o una regresión. Trixie permite las omisiones explícitas de pruebas que
+requieren xkbcli moderno. Se trata de pruebas de compilación y widgets, no de
+una certificación de GNOME Shell, Wayland ni hardware físico.

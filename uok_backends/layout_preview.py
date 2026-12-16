@@ -112,6 +112,10 @@ def shortcut_previews(data, text, key_names, symbols, modifiers, *,
             # Compile the actual reference types, including Num Lock.
             source = b.model.references.source(ref)
             positions = set(key_names.values()) & physical_keys.supported_positions()
+            # Ordinary external groups can carry their own keypad symbols
+            # (notably KPDL). Isolated references instead inherit the base.
+            if not b.model.references.nonstandard_caps(ref):
+                positions |= set(key_names.values()) & physical_keys.KEYPAD_CODES
             reference = key_outputs(source, positions, mods, caps_lock=caps_lock, num_lock=num_lock)
         except (KeyError, OSError, ValueError):
             pass
@@ -142,6 +146,10 @@ def shortcut_previews(data, text, key_names, symbols, modifiers, *,
             else:
                 output = automatic.split("+")[-1] if automatic else None
                 kind = "unverified"
+        elif reference_active and code in physical_keys.KEYPAD_CODES and code in reference:
+            # This is the reference candidate, not a confirmed live group.
+            if reference[code] != base:
+                output, kind = reference[code], "reference"
         result[alias] = {"source": src, "binding": val, "original": base,
                          "original_verified": verified, "output": output, "kind": kind}
     return result
