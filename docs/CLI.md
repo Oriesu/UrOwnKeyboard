@@ -220,5 +220,13 @@ Las variantes disponibles dependen del catálogo XKB del equipo.
 «Desvincular» retira sus reglas manuales y deja actuar a la referencia.
 «Bloquear» es una prueba local y no impide que una aplicación reciba el atajo.
 Las acciones de escritorio sin soporte global solo se pueden simular.
-El límite de grupos se comprueba por separado y puede impedir guardar una
-combinación de reglas que individualmente sí serían válidas.
+Cuando los remapeos de letras con referencia QWERTY superan los dos grupos
+auxiliares, UOK conserva la referencia en uno y agrupa las excepciones en
+el otro. Por ejemplo, Ctrl+H → Ctrl+Z y Alt+V → Alt+B conservan Ctrl+V y
+Alt+H. La combinación con Mayús se asigna por separado o con --with-shift.
+
+Esta opción requiere soporte de evdev.post (libxkbcommon y xkbcli 1.13 o
+posteriores). Se comprueban símbolos y modificadores antes de guardar y
+al publicar. UOK conserva las reglas ajenas y rechaza la publicación si
+entran en conflicto. Con otras referencias o teclas sigue vigente el
+límite de dos grupos auxiliares.

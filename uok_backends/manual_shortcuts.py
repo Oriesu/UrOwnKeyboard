@@ -46,8 +46,59 @@ def plan(data):
         state_map[key] = groups.index(signature) + 1
     # GNOME appends its locale fallback; base + at most two shortcut groups.
     if len(groups) > 2:
-        raise ValueError("Esta combinación necesita más de dos grupos de atajos. Quita una excepción o prueba la referencia Original.")
+        # Leave working plans alone. One unmodified reference plus one
+        # conditional variant for all exact modifier sets with exceptions.
+        if ref != "qwerty" or any(k not in LETTERS for row in bindings.values() for k in row):
+            raise ValueError("Más de dos grupos. El grupo compartido requiere letras de la referencia QWERTY.")
+        keys = sorted({k for row in bindings.values() for k in row})
+        for mods in model.states():
+            key = model.state_key(mods)
+            if state_map[key]:
+                state_map[key] = 2 if tuple(mods) in bindings else 1
+        groups = [(ref, ()), (ref, tuple((k, None) for k in keys))]
     return config, groups, state_map
+
+
+LETTERS = {f"{row}{i:02}": letter for row, letters in (
+    ("AD", "qwertyuiop"), ("AC", "asdfghjkl"), ("AB", "zxcvbnm"))
+    for i, letter in enumerate(letters, 1)}
+
+
+def shared_keys(groups):
+    return [key for _, pairs in groups for key, letter in pairs if letter is None]
+
+
+def shared_rules(ids):
+    # Limit type definitions to multi-layout maps starting with this profile.
+    return ("! layout[1] = types\n" +
+            "".join(f"  {sid} = +{sid}(basic)\n" for sid in sorted(ids))).encode()
+
+
+def conditional(config, keys, sid):
+    overrides = {(tuple(e["trigger"]["modifiers"]), e["trigger"]["key"]):
+                 e["action"]["key"].lower() for e in config["bindings"]}
+    declarations = {}
+    types = ['default partial xkb_types "basic" {']
+    for key in keys:
+        table = {}
+        for state in xkb.STATES:
+            shift, lock, ctrl, alt, super_, altgr = state
+            mods = tuple(m for m, on in zip(model.MODIFIERS, (ctrl, alt, super_, shift, altgr)) if on)
+            letter = overrides.get((mods, key), LETTERS[key])
+            preserved = tuple(m for m, on in zip(xkb.MODS[2:5], state[2:5]) if on)
+            table[state] = (letter.upper() if shift != lock else letter, preserved)
+        declarations[key], definition = xkb.emit_key(
+            key, table, real_mods=True, prefix="UOK_SC_" + hashlib.sha256(sid.encode()).hexdigest()[:16] + "_")
+        types.append(definition)
+    return declarations, ("\n".join(types) + "\n};\n").encode()
+
+
+def publication_types(config, sid):
+    if not config:
+        return None
+    data, groups, _ = plan(config)
+    keys = shared_keys(groups)
+    return conditional(data, keys, sid)[1] if keys else None
 
 
 def build(original, data, verify=True, *, sid=SID, variant_prefix="uok_shortcuts"):
@@ -59,6 +110,10 @@ def build(original, data, verify=True, *, sid=SID, variant_prefix="uok_shortcuts
         raise ValueError("State probe requires a single original symbols section")
     if not re.fullmatch(r"[A-Za-z0-9_]+", sections[0]):
         raise ValueError("Invalid original section name")
+    keys = shared_keys(groups)
+    if keys and sid == SID:
+        raise ValueError("Usa un perfil normal para los grupos compartidos")
+    declarations = conditional(config, keys, sid)[0] if keys else {}
     compiled = original.rstrip() + "\n"
     descriptions = []
     for index, (ref, overrides) in enumerate(groups, 1):
@@ -73,6 +128,9 @@ def build(original, data, verify=True, *, sid=SID, variant_prefix="uok_shortcuts
             lines = [f'partial alphanumeric_keys xkb_symbols "{variant}" {{',
                      f'    include "{include}"']
             for key, letter in overrides:
+                if key in declarations:
+                    lines.append("    " + declarations[key])
+                    continue
                 lines.append(f'    replace key <{key}> {{ type[Group1] = "ALPHABETIC", '
                              f'symbols[Group1] = [ {letter}, {letter.upper()} ] }};')
             lines.append("};")
@@ -84,22 +142,31 @@ def build(original, data, verify=True, *, sid=SID, variant_prefix="uok_shortcuts
     return compiled, manifest, config
 
 
-def verify_map(symbols, config, manifest, *, sid=SID):
+def verify_map(symbols, config, manifest, *, sid=SID, live=False):
+    types = publication_types(config, sid)
     with tempfile.TemporaryDirectory(prefix="uok-manual-") as directory:
         root = Path(directory)
         (root / "symbols").mkdir()
         (root / "symbols" / sid).write_text(symbols, encoding="utf-8")
+        if types and not live:
+            (root / "types").mkdir()
+            (root / "types" / sid).write_bytes(types)
+            (root / "rules").mkdir()
+            (root / "rules/evdev.post").write_bytes(shared_rules([sid]))
+        includes = [] if live else ["--include", str(root), "--include-defaults"]
         groups = [{"layout": sid, "variant": ""}] + manifest["groups"]
         # Include the fourth group when available to model Shell's fallback.
         groups.append({"layout": "es", "variant": ""})
         result = subprocess.run(
-            ["xkbcli", "compile-keymap", "--include", str(root), "--include-defaults",
+            ["xkbcli", "compile-keymap", *includes,
              "--rules", "evdev", "--layout", ",".join(g["layout"] for g in groups),
              "--variant", ",".join(g["variant"] for g in groups)],
             capture_output=True, timeout=30)
         if result.returncode:
             raise ValueError("Manual shortcut keymap failed: " + result.stderr.decode(errors="replace")[:2000])
         with xkb.Keymap(result.stdout) as km:
+            if types:
+                verify_shared(km, config, manifest)
             for entry in config["bindings"]:
                 trigger = entry["trigger"]
                 mods = trigger["modifiers"]
@@ -114,6 +181,28 @@ def verify_map(symbols, config, manifest, *, sid=SID):
                                                     ("super", "Super")) if mod in mods}
                 if symbol != expected or not required.issubset(preserved):
                     raise ValueError(f"{trigger}: compiled shortcut differs ({symbol}, {preserved})")
+
+
+def verify_shared(km, config, manifest):
+    expected = {(model.state_key(e["trigger"]["modifiers"]), e["trigger"]["key"]):
+                e["action"]["key"].lower() for e in config["bindings"]}
+    keys = {k for _, k in expected}
+    for state in xkb.STATES:
+        shift, lock, ctrl, alt, super_, altgr = state
+        mask = model.state_key([m for m, on in zip(
+            model.MODIFIERS, (ctrl, alt, super_, shift, altgr)) if on])
+        group = manifest["states"][mask]
+        if altgr or not (ctrl or alt or super_):
+            if group:
+                raise ValueError("El grupo compartido afecta a la escritura o AltGr")
+            continue
+        for key in keys:
+            symbol, preserved = km.sample(key, state, 1)
+            if (mask, key) in expected:
+                letter = expected[mask, key]
+                symbol = letter.upper() if shift != lock else letter
+            if km.sample(key, state, group) != (symbol, preserved):
+                raise ValueError(f"{mask} {key}: el grupo compartido altera el símbolo o los modificadores")
 
 
 # Only generated user publications carry this header. Original symbols stay

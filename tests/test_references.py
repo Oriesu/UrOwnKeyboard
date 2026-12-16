@@ -1,18 +1,57 @@
+import ctypes.util
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 from uok_backends import bindings as b, references, manual_shortcuts as compiler
 
 
 class ReferencesTests(unittest.TestCase):
-    def test_limit_is_not_a_draft(self):
+    def test_shared_group_is_not_a_draft(self):
         data = {"version": 2, "reference": "qwerty",
                 "rules": {"Ctrl+H": "undo", "Ctrl+Shift+H": "redo", "Alt+V": "Alt+B"}}
         live, drafts = b.split_rules(data)
         self.assertEqual(len(live["bindings"]), 3)
         self.assertFalse(drafts)
-        with self.assertRaisesRegex(ValueError, "dos grupos"):
-            b.project(data)
+        _, groups, states = compiler.plan(b.project(data)[0])
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(states["ctrl"], states["alt"])
+        self.assertEqual(states["ctrl+shift"], states["ctrl"])
+        self.assertNotEqual(states["alt+shift"], states["alt"])
+        self.assertEqual(states["ctrl+altgr"], 0)
         del data["rules"]["Alt+V"]
         self.assertFalse(b.project(data)[1])
+
+    @unittest.skipUnless(ctypes.util.find_library("xkbcommon") and
+                         Path("/usr/share/X11/xkb/symbols/us").exists(), "no XKB")
+    def test_actual_shared_symbols_and_modifiers(self):
+        config, _ = b.project({"version": 2, "reference": "qwerty", "rules": {
+            "Ctrl+H": "undo", "Ctrl+Shift+H": "redo", "Alt+V": "Alt+B"}})
+        original = 'default xkb_symbols "basic" { include "us(dvorak)" };'
+        symbols, manifest, _ = compiler.build(original, config, False, sid="uok_test")
+        # Direct component includes also exercise the compiled map on older
+        # libxkbcommon releases without evdev.post support.
+        source = (b'xkb_keymap { xkb_keycodes { include "evdev+aliases(qwerty)" }; '
+                  b'xkb_types { include "complete+uok_test(basic)" }; '
+                  b'xkb_compatibility { include "complete" }; '
+                  b'xkb_symbols { include "pc+uok_test+us(altgr-intl):2+'
+                  b'uok_test(uok_shortcuts_2):3+es:4+inet(evdev)" }; };')
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {"XKB_CONFIG_EXTRA_PATH": d}):
+            root = Path(d)
+            (root / "types").mkdir()
+            (root / "symbols").mkdir()
+            (root / "types/uok_test").write_bytes(compiler.publication_types(config, "uok_test"))
+            (root / "symbols/uok_test").write_text(symbols)
+            with compiler.xkb.Keymap(source) as km:
+                compiler.verify_shared(km, config, manifest)
+                self.assertEqual(km.sample("AC06", (False,) * 6)[0], "d")
+                ctrl = (False, False, True, False, False, False)
+                alt = (False, False, False, True, False, False)
+                self.assertEqual(km.sample("AC06", ctrl, 2), ("z", ("Control",)))
+                self.assertEqual(km.sample("AB04", ctrl, 2), ("v", ("Control",)))
+                self.assertEqual(km.sample("AC06", alt, 2), ("h", ("Alt",)))
+                self.assertEqual(km.sample("AB04", alt, 2), ("b", ("Alt",)))
 
     def test_unsupported_is_separate(self):
         data = {"version": 2, "reference": "qwerty",

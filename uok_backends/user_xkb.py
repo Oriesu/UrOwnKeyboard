@@ -87,7 +87,9 @@ def registry_bytes(entries):
     root = ET.Element("xkbConfigRegistry", version="1.1")
     root.append(ET.Comment(" UrOwnKeyboard managed registry v1 "))
     layouts = ET.SubElement(root, "layoutList")
-    for sid, (label, checksum) in sorted(entries.items()):
+    for sid, (label, checksum, *types) in sorted(entries.items()):
+        if types:
+            checksum += " types:" + types[0]
         layout = ET.SubElement(layouts, "layout")
         layout.append(ET.Comment(" sha256:" + checksum + " "))
         item = ET.SubElement(layout, "configItem")
@@ -111,10 +113,10 @@ def read_registry(path):
             sid = layout.findtext("configItem/name")
             label = layout.findtext("configItem/description")
             marker = next((child.text or "" for child in layout if child.tag is ET.Comment), "")
-            match = re.fullmatch(r" sha256:([a-f0-9]{64}) ", marker)
+            match = re.fullmatch(r" sha256:([a-f0-9]{64})(?: types:([a-f0-9]{64}))? ", marker)
             if not sid or not re.fullmatch(r"uok_[a-z0-9_]{1,100}", sid) or not label or not match or sid in entries:
                 raise ValueError("invalid entry")
-            entries[sid] = (label, match.group(1))
+            entries[sid] = (label, match.group(1)) + ((match.group(2),) if match.group(2) else ())
         if raw != registry_bytes(entries):
             raise ValueError("registry is not exactly UOK-generated")
         return entries, raw
@@ -229,6 +231,14 @@ def _compile_probe(stage=None):
 
 
 def _shared_rules(entries):
+    probes = _probe_rules(entries)
+    shared = [sid for sid, entry in entries.items() if entry and len(entry) == 3]
+    if not shared:
+        return probes
+    return (probes or b"") + manual_shortcuts.shared_rules(shared)
+
+
+def _probe_rules(entries):
     """Exact canonical rules; preserve the existing one-probe representation."""
     ctrl = CTRL_SID in entries
     layers = LAYER_SID in entries
@@ -253,6 +263,12 @@ def _verify_shared(root, entries):
     rules = root / "rules/evdev.post"
     if read_file(rules) != _shared_rules(entries):
         raise PublicationError("User evdev.post differs from the exact UOK rules; no changes made")
+    for sid, entry in entries.items():
+        if len(entry) == 3:
+            _check_owned(entries, sid, root / "symbols" / sid)
+            actual = read_file(_type_path(root, sid))
+            if actual is None or digest(actual) != entry[2]:
+                raise PublicationError(f"Published shortcut types changed or missing: {sid}")
     for sid in (CTRL_SID, LAYER_SID):
         if sid not in entries:
             continue
@@ -409,12 +425,47 @@ def shortcut_token(profile):
         raise PublicationError(f"Cannot verify shortcut plan: {exc}") from exc
 
 
+def _publish_shared(root, profile, entries, previous_xml, data, previous, label, types):
+    sid = source_id(profile)
+    _verify_shared(root, entries)
+    path = _type_path(root, sid, create=True)
+    old_types = read_file(path)
+    if old_types is not None and len(entries.get(sid, ())) != 3:
+        raise PublicationError("Existing types file is not owned by UOK")
+    old_rules = _shared_rules(entries)
+    entries[sid] = (label, digest(data)) + ((digest(types),) if types else ())
+    changed = []
+    try:
+        for target, new, old in (
+                (path, types, old_types),
+                (root / "rules/evdev.post", _shared_rules(entries), old_rules),
+                (root / "symbols" / sid, data, previous),
+                (root / "rules/evdev.xml", registry_bytes(entries), previous_xml)):
+            if new != old:
+                _restore(target, new)
+                changed.append((target, old))
+        validate_live(sid)
+        if types:
+            try:
+                symbols = data.decode()
+                manual_shortcuts.verify_map(symbols, profile["shortcuts"],
+                    manual_shortcuts.read_publication_plan(symbols), sid=sid, live=True)
+            except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                raise PublicationError(f"No se pudo validar el grupo compartido: {exc}") from exc
+    except Exception:
+        for target, old in reversed(changed):
+            _restore(target, old)
+        raise
+    return sid
+
+
 def publish(profile):
     if is_shortcut_probe(profile):
         return _publish_probe(profile)
     sid = source_id(profile)
     root = user_root()
     data = publication_data(profile)
+    types = None if profile.get("state_probe") else manual_shortcuts.publication_types(profile.get("shortcuts"), sid)
     label = str(profile.get("name") or profile["id"])
     if any(ord(ch) < 32 for ch in label):
         raise PublicationError("Invalid profile name for XML")
@@ -430,6 +481,8 @@ def publish(profile):
         target = root / "symbols" / sid
         entries, previous_xml = read_registry(registry)
         previous = _check_owned(entries, sid, target)
+        if types or len(entries.get(sid, ())) == 3:
+            return _publish_shared(root, profile, entries, previous_xml, data, previous, label, types)
         entries[sid] = (label, digest(data))
         new_xml = registry_bytes(entries)
         if previous == data and previous_xml == new_xml:
@@ -463,7 +516,7 @@ def published_source_id(profile):
     if sid not in entries:
         return None
     _check_owned(entries, sid, root / "symbols" / sid)
-    if is_shortcut_probe(profile):
+    if is_shortcut_probe(profile) or len(entries[sid]) == 3:
         _verify_shared(root, entries)
     return sid
 
@@ -515,6 +568,7 @@ def unpublish(profile, configured_sources):
         target = root / "symbols" / sid
         entries, previous_xml = read_registry(registry)
         previous = _check_owned(entries, sid, target)
+        probe = probe or len(entries.get(sid, ())) == 3
         if probe:
             _verify_shared(root, entries)
         if sid not in entries:

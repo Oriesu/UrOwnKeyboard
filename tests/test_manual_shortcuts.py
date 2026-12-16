@@ -39,7 +39,7 @@ class ManualShortcutsTests(unittest.TestCase):
     def test_group_budget_and_modifier_change_refused(self):
         with self.assertRaises(ValueError):
             manual.plan(config(binding("AC06", ["ctrl"], "z"),
-                               binding("AC06", ["alt"], "x")))
+                               binding("AC06", ["alt"], "x"), reference="azerty"))
         with self.assertRaises(ValueError):
             manual.plan(config(binding("AC06", ["ctrl"], "z", ["alt"])))
 
@@ -61,6 +61,15 @@ class ManualShortcutsTests(unittest.TestCase):
         self.assertTrue(symbols.startswith(original))
         self.assertIn('symbols[Group1] = [ z, Z ]', symbols)
         self.assertEqual(len(manifest["groups"]), 2)
+
+    def test_shared_group_real_rules(self):
+        import test_ctrl_shortcuts as ctrl_tests
+        if not ctrl_tests.has_modern_xkbcli():
+            self.skipTest("requires xkbcli >= 1.13")
+        manual.build_publication(ctrl_tests.SOURCE, config(
+            binding("AC06", ["ctrl"], "z"),
+            binding("AC06", ["ctrl", "shift"], "z"),
+            binding("AB04", ["alt"], "b")), "uok_check_shared")
 
     @unittest.skipUnless(shutil.which("xkbcli"), "xkbcli not installed")
     def test_real_compilation(self):

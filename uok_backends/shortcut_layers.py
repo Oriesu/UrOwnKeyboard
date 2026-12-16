@@ -189,16 +189,19 @@ def key_plan(key, base, reference, layers, overrides):
     return table
 
 
-def emit_key(key, table):
+def emit_key(key, table, *, prefix="UOK_LAYERS_", real_mods=False):
+    names = tuple(REAL[m] for m in MODS) if real_mods else MODS
     levels = []
-    name = "UOK_LAYERS_" + key
-    lines = [f'    type "{name}" {{', "        modifiers = " + "+".join(MODS) + ";"]
+    name = prefix + key
+    lines = [f'    type "{name}" {{', "        modifiers = " + "+".join(names) + ";"]
     for state, (symbol, preserved) in table.items():
         if symbol not in levels:
             levels.append(symbol)
-        mask = "+".join(mod for mod, on in zip(MODS, state) if on) or "None"
+        mask = "+".join(mod for mod, on in zip(names, state) if on) or "None"
         lines.append(f"        map[{mask}] = Level{levels.index(symbol) + 1};")
         if preserved:
+            if real_mods:
+                preserved = tuple(REAL[m] for m in preserved)
             lines.append(f"        preserve[{mask}] = {'+'.join(preserved)};")
     if len(levels) > 8:
         raise ValueError(f"{key}: exceeds conservative eight-level limit")

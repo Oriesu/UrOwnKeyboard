@@ -52,10 +52,54 @@ class ProfileShortcutTests(unittest.TestCase):
         self.assertFalse(self.root_xkb.exists())
 
     def test_invalid_configuration_leaves_profile_unchanged(self):
-        invalid = service.bind(CONFIG, "Alt+H", "Alt+X")
+        invalid = service.bind(CONFIG, "Alt+H", "Ctrl+X")
         with self.assertRaises(user_xkb.PublicationError):
             service.save(self.profile, invalid, self.profiles)
         self.assertEqual(self.file.read_bytes(), self.original_json)
+
+    def test_shared_types_lifecycle(self):
+        shared = dict(self.profile, shortcuts=service.bind(CONFIG, "Alt+V", "Alt+B"))
+        sid = user_xkb.publish(shared)
+        other = dict(shared, id="second")
+        second = user_xkb.publish(other)
+        rules = self.root_xkb / "rules/evdev.post"
+        types = self.root_xkb / "types" / sid
+        self.assertIn(sid, rules.read_text())
+        self.assertIn(second, rules.read_text())
+        self.assertEqual(user_xkb.published_source_id(shared), sid)
+        user_xkb.publish(dict(shared, shortcuts=CONFIG))
+        self.assertFalse(types.exists())
+        self.assertNotIn(sid, rules.read_text())
+        self.assertIn(second, rules.read_text())
+        user_xkb.unpublish(other, [])
+        self.assertFalse(rules.exists())
+        self.assertFalse((types.parent / second).exists())
+        self.assertEqual(user_xkb.published_source_id(shared), sid)
+
+    def test_shared_failure_restores_previous_publication(self):
+        shared = dict(self.profile, shortcuts=service.bind(CONFIG, "Alt+V", "Alt+B"))
+        sid = user_xkb.publish(self.profile)
+        rules = self.root_xkb / "rules/evdev.post"
+        with patch.object(manual, "verify_map", side_effect=[None, ValueError("live")]):
+            with self.assertRaises(user_xkb.PublicationError):
+                user_xkb.publish(shared)
+        self.assertEqual(user_xkb.published_source_id(self.profile), sid)
+        self.assertEqual((self.root_xkb / "symbols" / sid).read_text(), ORIGINAL)
+        self.assertFalse((self.root_xkb / "types" / sid).exists())
+        self.assertFalse(rules.exists())
+        rules.write_text("foreign")
+        with self.assertRaises(user_xkb.PublicationError):
+            user_xkb.publish(shared)
+        self.assertEqual(rules.read_text(), "foreign")
+
+    def test_shared_tampering_blocks_removal(self):
+        shared = dict(self.profile, shortcuts=service.bind(CONFIG, "Alt+V", "Alt+B"))
+        sid = user_xkb.publish(shared)
+        types = self.root_xkb / "types" / sid
+        types.write_text("modified")
+        with self.assertRaises(user_xkb.PublicationError):
+            user_xkb.unpublish(shared, [])
+        self.assertEqual(types.read_text(), "modified")
 
     def test_published_update_keeps_same_id_and_original(self):
         sid = user_xkb.publish(self.profile)
