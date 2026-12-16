@@ -77,6 +77,19 @@ class PositionTests(unittest.TestCase):
         editor = tuple(tuple(code for code, _, _ in row if k.is_alphanumeric(code)) for row in rows[:4])
         self.assertEqual(editor, k.rows(positions))
 
+    def test_shared_geometry_frames_and_stable_function_wrapping(self):
+        for geometry in ("iso", "ansi", "jis"):
+            rows = k.layout_rows(k.ISO_POSITIONS, geometry)
+            self.assertEqual(len(rows), 5)
+            self.assertEqual(rows[-1][3], ("SPCE", "Space", 5.5))
+            self.assertEqual(rows[1 if geometry != "ansi" else 2][-1][0], "RTRN")
+            functions = k.function_row({f"FK{i:02}" for i in range(1, 25)})
+            wrapped = k.wrap_key_items(functions, rows)
+            self.assertEqual([item for row in wrapped for item in row], functions)
+            self.assertGreater(len(wrapped[0]), 12)
+        self.assertEqual(k.shortcut_label("SPCE"), "Space")
+        self.assertEqual(k.shortcut_label("BKSP"), "BackSpace")
+
     @unittest.skipUnless({"AE13", "AB11"} <= k.supported_positions(), "XKB JIS positions unavailable")
     def test_jis_positions_roundtrip_and_compile(self):
         config, drafts = b.project({"version": 2, "reference": "jp", "rules": {

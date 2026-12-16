@@ -15,7 +15,7 @@ class KeyboardZoom:
         self.percent = 100
         self.redraw = redraw
         self.controls = Gtk.Box(spacing=4)
-        for label, change in (("−", -10), ("100%", None), ("+", 10)):
+        for label, change in (("−", -1), ("100%", None), ("+", 1)):
             button = Gtk.Button(label=label)
             button.connect("clicked", lambda _, n=change: self.change(n))
             button.set_tooltip_text("Ctrl+− / Ctrl++ · Ctrl+0 · Ctrl+rueda sobre el teclado")
@@ -30,7 +30,7 @@ class KeyboardZoom:
 
     def update_style(self):
         self.provider.load_from_data(
-            (f"button {{font-size: {self.px(13)}px; padding: {self.px(2)}px {self.px(4)}px; "
+            (f"button {{font-size: {13 * self.percent / 100:.2f}px; padding: {self.px(2)}px {self.px(4)}px; "
              "min-width: 0; min-height: 0;}").encode())
 
     def change(self, step):
@@ -60,9 +60,9 @@ class KeyboardZoom:
             return False
         key = Gdk.keyval_name(event.keyval)
         if key in ("plus", "equal", "KP_Add"):
-            self.change(10)
+            self.change(1)
         elif key in ("minus", "KP_Subtract"):
-            self.change(-10)
+            self.change(-1)
         elif key in ("0", "KP_0"):
             self.change(None)
         else:
@@ -73,13 +73,13 @@ class KeyboardZoom:
         if not event.state & Gdk.ModifierType.CONTROL_MASK:
             return False
         if event.direction == Gdk.ScrollDirection.UP:
-            self.change(10)
+            self.change(1)
         elif event.direction == Gdk.ScrollDirection.DOWN:
-            self.change(-10)
+            self.change(-1)
         elif event.direction == Gdk.ScrollDirection.SMOOTH:
             _, _, dy = event.get_scroll_deltas()
             if dy:
-                self.change(-10 if dy > 0 else 10)
+                self.change(-1 if dy > 0 else 1)
         else:
             return False
         return True

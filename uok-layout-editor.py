@@ -25,7 +25,7 @@ from uok_xkb_sources import load_xkb_sources, source_id_to_include, layout_label
 from uok_backends.session import desktop_text, is_gnome_wayland
 from uok_backends import profile_store, profile_inventory, user_xkb, shortcut_editor, physical_keys
 from uok_xkb_sources import include_to_source_id
-from uok_backends import layout_preview, keyboard_zoom, gnome_wayland
+from uok_backends import layout_preview, keyboard_zoom, keyboard_view, gnome_wayland
 
 HOME = Path.home()
 CONFIG = HOME / ".config" / "teclado-indicador"
@@ -87,32 +87,8 @@ def uok_editor_merge_mate_gsettings_layouts(source_items):
 
 LEVEL_NAMES = ["Normal","Shift","AltGr","AltGr + Shift"]
 
-# Geometry decoration is presentation only. Row membership comes from the
-# shared XKB position model, not separate lists of letter positions.
-_ROW_FRAMES = (
-    ((("ESC", "Esc", 1.0),), (("BKSP", "⌫", 1.6),)),
-    ((("TAB", "Tab", 1.4),), (("RTRN", "Enter", 1.5),)),
-    ((("CAPS", "Caps", 1.7),), ()),
-    ((("LFSH", "Shift", 1.25),), (("RTSH", "Shift", 1.8),)),
-)
-_BOTTOM_ROW = (("LCTL", "Ctrl", 1.25), ("LWIN", "Super", 1.25),
-               ("LALT", "Alt", 1.25), ("SPCE", "Space", 5.5),
-               ("RALT", "AltGr", 1.25), ("RWIN", "Super", 1.25),
-               ("MENU", "Menu", 1.25), ("RCTL", "Ctrl", 1.25))
-_EDITOR_LABELS = {"TLDE": "º", "AE11": "'", "AE12": "¡", "AD11": "`",
-                  "AD12": "+", "AC10": "Ñ", "AC11": "´", "BKSL": "Ç",
-                  "LSGT": "<", "AB10": "-"}
-
-
 def layout_rows(positions, geometry="iso"):
-    frames = list(_ROW_FRAMES)
-    if geometry == "ansi":
-        frames[1] = (frames[1][0], ())
-        frames[2] = (frames[2][0], (("RTRN", "Enter", 2.15),))
-        frames[3] = ((("LFSH", "Shift", 2.25),), frames[3][1])
-    return [before + tuple((key, _EDITOR_LABELS.get(key, physical_keys.display(key)), 1.0)
-                           for key in row) + after
-            for row, (before, after) in zip(physical_keys.rows(positions, geometry), frames)] + [_BOTTOM_ROW]
+    return physical_keys.layout_rows(positions, geometry)
 
 
 def uok_editor_is_mate_desktop():
@@ -643,23 +619,7 @@ class UokLayoutEditor(Gtk.Window):
         self.keyboard_outer.set_vexpand(True)
         self.keyboard_outer.set_halign(Gtk.Align.CENTER)
         self.keyboard_outer.set_valign(Gtk.Align.CENTER)
-        self.keyboard_frame = Gtk.Frame()
-        self.keyboard_frame.get_style_context().add_class("uok-keyboard-frame")
-        self.keyboard_frame.set_shadow_type(Gtk.ShadowType.NONE)
-        self.keyboard_frame.set_halign(Gtk.Align.CENTER)
-        self.keyboard_frame.set_valign(Gtk.Align.CENTER)
-        self.keyboard_frame.set_hexpand(False)
-        self.keyboard_frame.set_vexpand(False)
-        self.keyboard_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self.keyboard_box.set_margin_top(14)
-        self.keyboard_box.set_margin_bottom(14)
-        self.keyboard_box.set_margin_start(14)
-        self.keyboard_box.set_margin_end(14)
-        self.keyboard_box.set_halign(Gtk.Align.START)
-        self.keyboard_box.set_valign(Gtk.Align.START)
-        self.keyboard_box.set_hexpand(False)
-        self.keyboard_box.set_vexpand(False)
-        self.keyboard_frame.add(self.keyboard_box)
+        self.keyboard_frame, self.keyboard_box = keyboard_view.new_frame()
         self.keyboard_outer.pack_start(self.keyboard_frame, False, False, 0)
         try:
             scrolled.add_with_viewport(self.keyboard_outer)
@@ -892,78 +852,6 @@ class UokLayoutEditor(Gtk.Window):
         return [s if s.startswith("KP_") else keysym_to_text(s)
                 for s in self.symbols_for_code(code)]
 
-    def key_pixel_width(self, width):
-        return self.zoom.px(int(54 * width) + 12)
-
-    def row_pixel_width(self, row):
-        if not row:
-            return 0
-        keys_width = sum(self.key_pixel_width(width) for _code, _fallback, width in row)
-        spacing_width = self.zoom.px(6) * (len(row) - 1)
-        return keys_width + spacing_width
-
-    def max_main_keyboard_width(self):
-        if not self.layout_rows:
-            return 0
-        return max(self.row_pixel_width(row) for row in self.layout_rows)
-
-    def wrap_key_items(self, items, max_width):
-        rows = []
-        current = []
-        current_width = 0
-        for item in items:
-            item_width = self.key_pixel_width(item[2])
-            if current:
-                candidate_width = current_width + self.zoom.px(6) + item_width
-            else:
-                candidate_width = item_width
-            if current and candidate_width > max_width:
-                rows.append(current)
-                current = [item]
-                current_width = item_width
-            else:
-                current.append(item)
-                current_width = candidate_width
-        if current:
-            rows.append(current)
-        return rows
-
-    def make_row_box(self):
-        h = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=self.zoom.px(6))
-        h.set_halign(Gtk.Align.CENTER)
-        h.set_valign(Gtk.Align.START)
-        h.set_hexpand(False)
-        h.set_vexpand(False)
-        return h
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     def sync_shortcut_geometry(self):
         if getattr(self, "shortcut_panel", None):
             self.shortcut_panel.set_positions(self.positions, functions=self.function_key_row,
@@ -989,29 +877,8 @@ class UokLayoutEditor(Gtk.Window):
         for child in list(self.keyboard_box.get_children()):
             self.keyboard_box.remove(child)
         self.buttons.clear()
-        if self.function_key_row:
-            for row in self.wrap_key_items(self.function_key_row, self.max_main_keyboard_width()):
-                h = self.make_row_box()
-                self.keyboard_box.pack_start(h, False, False, 0)
-                for code, fallback, width in row:
-                    self.add_key_button(h, code, fallback, width)
-        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
-        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        body.pack_start(main, False, False, 0)
-        self.keyboard_box.pack_start(body, False, False, 0)
-        for row in self.layout_rows:
-            h = self.make_row_box()
-            main.pack_start(h, False, False, 0)
-            for code, fallback, width in row:
-                self.add_key_button(h, code, fallback, width)
-        if self.show_keypad:
-            pad = Gtk.Grid(column_spacing=6, row_spacing=6)
-            pad.set_valign(Gtk.Align.START)
-            body.pack_start(pad, False, False, 0)
-            for code, fallback, col, row, width, height in physical_keys.KEYPAD:
-                btn = self.make_key_button(code, fallback, width)
-                btn.set_size_request(self.key_pixel_width(width), self.zoom.px(54 * height + 6 * (height - 1)))
-                pad.attach(btn, col, row, width, height)
+        keyboard_view.populate(self.keyboard_box, self.layout_rows, self.function_key_row,
+                               self.show_keypad, self.zoom, self.make_key_button)
         function_codes = {c for c, _, _ in self.function_key_row}
         additional_items = [(code, code, 1.2) for code in self.extra_keys
                             if code not in function_codes and
@@ -1028,17 +895,14 @@ class UokLayoutEditor(Gtk.Window):
             label.set_xalign(0)
             label.get_style_context().add_class("uok-additional-title")
             self.keyboard_box.pack_start(label, False, False, 0)
-            for row in self.wrap_key_items(additional_items, self.max_main_keyboard_width()):
-                h = self.make_row_box()
-                self.keyboard_box.pack_start(h, False, False, 0)
-                for code, fallback, width in row:
-                    self.add_key_button(h, code, fallback, width)
+            keyboard_view.append_rows(self.keyboard_box,
+                                      physical_keys.wrap_key_items(additional_items, self.layout_rows),
+                                      self.zoom, self.make_key_button)
         self.keyboard_box.show_all()
 
-    def make_key_button(self, code, fallback, width):
+    def make_key_button(self, code, fallback):
         btn = Gtk.Button()
         btn.get_style_context().add_class("uok-keycap")
-        self.zoom.style(btn, int(54 * width) + 12, 54)
         btn.set_vexpand(False)
         btn.set_hexpand(False)
         btn.set_label(self.button_label(code, fallback))
@@ -1046,9 +910,6 @@ class UokLayoutEditor(Gtk.Window):
         btn.connect("clicked", self.on_edit_key, code)
         self.buttons[code] = (btn, fallback)
         return btn
-
-    def add_key_button(self, row_box, code, fallback, width):
-        row_box.pack_start(self.make_key_button(code, fallback, width), False, False, 0)
 
     def button_label(self, code, fallback):
         symbols = self.symbols_for_code(code)
@@ -1286,17 +1147,15 @@ def show_layout_preview(profile_id=None, source=None):
     toolbar.pack_start(Gtk.Label(label=title, xalign=0), True, True, 0)
     scroll = Gtk.ScrolledWindow()
     outer.pack_start(scroll, True, True, 0)
-    canvas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-    canvas.set_halign(Gtk.Align.CENTER)
-    canvas.set_valign(Gtk.Align.CENTER)
-    scroll.add(canvas)
+    frame, canvas = keyboard_view.new_frame()
+    scroll.add(frame)
     pad_toggle = Gtk.CheckButton(label="Teclado numérico")
     pad_toggle.set_active(physical_keys.has_numeric_keypad(hardware))
     toolbar.pack_start(pad_toggle, False, False, 0)
     def draw():
         for child in canvas.get_children():
             child.destroy()
-        def key(code, fallback, w=1, h=1):
+        def key(code, fallback):
             values = [keysym_to_text(value) if value not in ("NoSymbol", "VoidSymbol") else ""
                       for value in symbols.get(code, ())[:4]]
             values += [""] * (4-len(values))
@@ -1305,38 +1164,9 @@ def show_layout_preview(profile_id=None, source=None):
                 label = fallback
             btn = Gtk.Button(label=label.strip() or fallback)
             btn.set_tooltip_text(code + ": " + " / ".join(symbols.get(code, ())))
-            zoom.style(btn, int(58*w), int(52*h))
             return btn
-        for row in [physical_keys.function_row(hardware)[i:i+12]
-                    for i in range(0, len(physical_keys.function_row(hardware)), 12)]:
-            line = Gtk.Box(spacing=zoom.px(4))
-            canvas.pack_start(line, False, False, 0)
-            for code, fallback, width in row:
-                line.pack_start(key(code, fallback, width), False, False, 0)
-        body = Gtk.Box(spacing=zoom.px(16))
-        canvas.pack_start(body, False, False, 0)
-        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=zoom.px(4))
-        body.pack_start(main, False, False, 0)
-        for row in layout_rows(positions, physical_keys.row_geometry("auto", positions)):
-            line = Gtk.Box(spacing=zoom.px(4))
-            main.pack_start(line, False, False, 0)
-            for code, fallback, width in row:
-                line.pack_start(key(code, fallback, width), False, False, 0)
-        nav = Gtk.Grid(column_spacing=zoom.px(4), row_spacing=zoom.px(4))
-        for code, fallback, x, y in (("INS", "Insert", 0, 0), ("HOME", "Home", 1, 0),
-                                     ("PGUP", "PgUp", 2, 0), ("DELE", "Delete", 0, 1),
-                                     ("END", "End", 1, 1), ("PGDN", "PgDn", 2, 1),
-                                     ("UP", "↑", 1, 3), ("LEFT", "←", 0, 4),
-                                     ("DOWN", "↓", 1, 4), ("RGHT", "→", 2, 4)):
-            if code in symbols and (hardware is None or code in hardware):
-                nav.attach(key(code, fallback), x, y, 1, 1)
-        if nav.get_children():
-            body.pack_start(nav, False, False, 0)
-        if pad_toggle.get_active():
-            pad = Gtk.Grid(column_spacing=zoom.px(4), row_spacing=zoom.px(4))
-            body.pack_start(pad, False, False, 0)
-            for code, fallback, x, y, w, h in physical_keys.KEYPAD:
-                pad.attach(key(code, fallback, w, h), x, y, w, h)
+        keyboard_view.populate(canvas, layout_rows(positions, physical_keys.row_geometry("auto", positions)),
+                               physical_keys.function_row(hardware), pad_toggle.get_active(), zoom, key)
         canvas.show_all()
     zoom = keyboard_zoom.KeyboardZoom(draw)
     toolbar.pack_end(zoom.controls, False, False, 0)

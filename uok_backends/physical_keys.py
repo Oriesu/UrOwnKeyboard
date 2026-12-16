@@ -258,7 +258,7 @@ def shortcut_label(name):
         return "F" + str(int(name[2:]))
     if name in KEYPAD_CODES:
         return name
-    return label(name)
+    return _SPECIAL.get(name, label(name))
 
 
 def shortcut_display(name):
@@ -266,7 +266,7 @@ def shortcut_display(name):
         return "Num Lock"
     if name in KEYPAD_CODES:
         return "Num " + next(item[1] for item in KEYPAD if item[0] == name)
-    return display(name) if not is_function(name) else shortcut_label(name)
+    return _SPECIAL.get(name, display(name)) if not is_function(name) else shortcut_label(name)
 
 
 def row_geometry(geometry, positions):
@@ -278,3 +278,52 @@ def row_geometry(geometry, positions):
     if "LSGT" not in positions and _CORE <= positions:
         return "ansi"
     return "iso"
+
+
+# Geometry decoration is presentation only. Row membership comes from the
+# shared XKB position model, not separate lists of letter positions.
+_ROW_FRAMES = (
+    ((("ESC", "Esc", 1.0),), (("BKSP", "⌫", 1.6),)),
+    ((("TAB", "Tab", 1.4),), (("RTRN", "Enter", 1.5),)),
+    ((("CAPS", "Caps", 1.7),), ()),
+    ((("LFSH", "Shift", 1.25),), (("RTSH", "Shift", 1.8),)),
+)
+_BOTTOM_ROW = (("LCTL", "Ctrl", 1.25), ("LWIN", "Super", 1.25),
+               ("LALT", "Alt", 1.25), ("SPCE", "Space", 5.5),
+               ("RALT", "AltGr", 1.25), ("RWIN", "Super", 1.25),
+               ("MENU", "Menu", 1.25), ("RCTL", "Ctrl", 1.25))
+_EDITOR_LABELS = {"TLDE": "º", "AE11": "'", "AE12": "¡", "AD11": "`",
+                  "AD12": "+", "AC10": "Ñ", "AC11": "´", "BKSL": "Ç",
+                  "LSGT": "<", "AB10": "-"}
+
+
+def layout_rows(positions, geometry="iso"):
+    frames = list(_ROW_FRAMES)
+    if geometry == "ansi":
+        frames[1] = (frames[1][0], ())
+        frames[2] = (frames[2][0], (("RTRN", "Enter", 2.15),))
+        frames[3] = ((("LFSH", "Shift", 2.25),), frames[3][1])
+    return [before + tuple((key, _EDITOR_LABELS.get(key, display(key)), 1.0)
+                           for key in row) + after
+            for row, (before, after) in zip(rows(positions, geometry), frames)] + [_BOTTOM_ROW]
+
+
+
+def key_width(units):
+    return int(54 * units) + 12
+
+
+def wrap_key_items(items, layout):
+    """Stable function/additional rows: wrapping never depends on zoom."""
+    def width(row):
+        return sum(key_width(item[2]) for item in row) + 6 * max(0, len(row)-1)
+    limit = max((width(row) for row in layout), default=0)
+    result, current = [], []
+    for item in items:
+        if current and width(current + [item]) > limit:
+            result.append(current)
+            current = []
+        current.append(item)
+    if current:
+        result.append(current)
+    return result

@@ -24,6 +24,9 @@ class GtkGeometryTests(unittest.TestCase):
         window.add(panel)
         try:
             self.assertIn("F1", panel.keys)
+            self.assertIn("Space", panel.keys)
+            self.assertIn("Escape", panel.keys)
+            self.assertIn("BackSpace", panel.keys)
             self.assertIn("KP7", panel.keys)
             self.assertIn("LSGT", panel.keys)
             altgr = next(w for w in panel.mods if w.get_label() == "AltGr")
@@ -53,6 +56,10 @@ class GtkGeometryTests(unittest.TestCase):
         try:
             self.assertEqual(len(panel.keys["A"].get_label().splitlines()), 2)
             before = panel.keys["A"].get_size_request()
+            panel.zoom.controls.get_children()[0].clicked()
+            self.assertEqual(panel.zoom.percent, 99)
+            panel.zoom.controls.get_children()[2].clicked()
+            self.assertEqual(panel.zoom.percent, 100)
             panel.zoom.change(-20)
             after = panel.keys["A"].get_size_request()
             self.assertLess(after.width, before.width)
