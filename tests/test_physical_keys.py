@@ -136,3 +136,57 @@ class HardwareGeometryTests(unittest.TestCase):
                     self.assertNotIn((x, y), cells)
                     cells.add((x, y))
         self.assertEqual(len(cells), 20)
+
+    def test_select_geometry_without_removing_compiler_positions(self):
+        names = k.ISO_POSITIONS | {"AE13", "AB11"}
+        codes = dict(enumerate(sorted(names), 8))
+        symbols = {"AE13": ["yen"], "AB11": ["backslash"]}
+        ansi = k.ISO_POSITIONS - {"LSGT"}
+        self.assertEqual(k.visible_positions(codes, symbols, ansi), ansi)
+        self.assertEqual(k.visible_positions(codes, symbols, None), names)
+        self.assertEqual(k.visible_positions(codes, symbols, {"KP1"}), names)
+        self.assertEqual(k.visible_positions(codes, symbols, ansi, {"LSGT"}), k.ISO_POSITIONS)
+        self.assertEqual(k.visible_positions(codes, symbols, ansi, geometry="map"), names)
+        self.assertEqual(k.visible_positions(codes, symbols, ansi, geometry="iso"), k.ISO_POSITIONS)
+        self.assertEqual(k.visible_positions(codes, symbols, ansi, geometry="jis"),
+                         ansi | {"AE13", "AB11"})
+        self.assertEqual(k.visible_positions(codes, symbols, names, geometry="ansi"), ansi)
+        self.assertEqual(k.row_geometry("auto", ansi), "ansi")
+        self.assertIn("BKSL", k.rows(ansi, "ansi")[1])
+        self.assertIn("BKSL", k.rows(k.ISO_POSITIONS, "iso")[2])
+        self.assertIn("LSGT", k.supported_positions())
+
+    def test_physical_special_capture_is_not_logical_keysym(self):
+        codes = {79: "KP7", 198: "FK24", 10: "AE01"}
+        self.assertEqual(k.captured_label(79, codes), "KP7")
+        self.assertEqual(k.captured_label(198, codes), "F24")
+        self.assertEqual(k.captured_label(10, codes), "1")
+        self.assertEqual(k.shortcut_label("KP7"), "KP7")
+        self.assertEqual(k.shortcut_display("KP7"), "Num 7")
+
+    def test_compact_keyboard_and_external_keypad(self):
+        # Linux key capability words on a compact keyboard + standalone keypad.
+        import struct
+        bits = struct.calcsize("L") * 8
+        def bitmap(numbers):
+            words = [sum(1 << (x % bits) for x in numbers if x // bits == i)
+                     for i in range(max(numbers) // bits + 1)]
+            return " ".join(f"{word:x}" for word in reversed(words))
+        codes = k.evdev_keycodes()
+        if not codes:
+            self.skipTest("evdev map unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for device, keys in [(0, {28, 30, 44, 57, 59, 60}), (1, {272})]:
+                path = root / f"event{device}/device/capabilities/key"
+                path.parent.mkdir(parents=True)
+                path.write_text(bitmap(keys))
+            keys = k.hardware_positions(root)
+            self.assertFalse(k.has_numeric_keypad(keys))
+            self.assertEqual([x[0] for x in k.function_row(keys)], ["FK01", "FK02"])
+            path = root / "event2/device/capabilities/key"
+            path.parent.mkdir(parents=True)
+            path.write_text(bitmap({71, 72, 73, 75, 76, 77, 79, 80, 81, 82}))
+            self.assertTrue(k.has_numeric_keypad(k.hardware_positions(root)))
+            path.write_text("invalid")
+            self.assertFalse(k.has_numeric_keypad(k.hardware_positions(root)))

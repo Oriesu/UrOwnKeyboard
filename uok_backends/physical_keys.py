@@ -47,12 +47,12 @@ def display(name):
     return DISPLAY.get(name, label(name))
 
 
-def rows(names):
+def rows(names, geometry="iso"):
     """Order canonical row IDs; allow extra XKB positions without new tables."""
     names = {name for name in names if is_alphanumeric(name)}
     result = []
-    for prefix, before, after in zip(ROW_PREFIXES, ("TLDE", None, None, "LSGT"),
-                                     (None, None, "BKSL", None)):
+    after_keys = (None, "BKSL", None, None) if geometry == "ansi" else (None, None, "BKSL", None)
+    for prefix, before, after in zip(ROW_PREFIXES, ("TLDE", None, None, "LSGT"), after_keys):
         middle = sorted(name for name in names if name.startswith(prefix))
         result.append(tuple(([before] if before in names else []) + middle +
                             ([after] if after in names else [])))
@@ -121,8 +121,10 @@ def captured_label(code, keycodes):
         return label(name)
     if name in _SPECIAL:
         return _SPECIAL[name]
-    if name and re.fullmatch(r"FK(?:0[1-9]|1[0-2])", name):
+    if name and is_function(name):
         return "F" + str(int(name[2:]))
+    if name in KEYPAD_CODES:
+        return name
     raise ValueError("No se pudo identificar una posición física compatible con ese código XKB")
 
 
@@ -207,3 +209,72 @@ def function_row(advertised, captured=()):
 def has_numeric_keypad(advertised):
     # All ten digits are necessary to infer the standard lateral block.
     return advertised is not None and {f"KP{i}" for i in range(10)} <= advertised
+
+
+# These are conventional templates, not a claim about a device's shape.
+GEOMETRIES = {
+    "auto": "Automática",
+    "map": "Distribución XKB",
+    "ansi": "ANSI",
+    "iso": "ISO",
+    "jis": "JIS",
+}
+_CORE = frozenset(f"{row}{i:02}" for row, count in zip(("AD", "AC", "AB"), (10, 9, 7))
+                  for i in range(1, count + 1))
+
+
+def visible_positions(keycodes, symbols, advertised=None, captured=(), geometry="auto"):
+    """Select the editing view, independently of profile/compiler capabilities.
+
+    Map mode preserves portability, even for keys not on the current device.
+    Automatic mode trusts only a sufficiently complete advertised alphabetic
+    block; otherwise a conventional layout-map view is safer than hiding keys.
+    Captured positions always remain reachable, including in manual templates.
+    """
+    mapped = layout_positions(keycodes, symbols)
+    available = set(keycodes.values()) or set(evdev_keycodes().values()) or set(ISO_POSITIONS)
+    if geometry == "auto":
+        if advertised is not None and _CORE <= advertised:
+            shown = {name for name in advertised if is_alphanumeric(name)} & available
+        else:
+            shown = mapped
+    elif geometry == "map":
+        shown = mapped
+    elif geometry in ("ansi", "iso", "jis"):
+        template = ISO_POSITIONS
+        if geometry == "ansi":
+            template = template - {"LSGT"}
+        elif geometry == "jis":
+            # JIS-specific positions are available only in the installed map.
+            template = (template - {"LSGT"}) | {"AE13", "AB11"}
+        shown = template & available
+    else:
+        raise ValueError("Unknown keyboard geometry")
+    return frozenset(shown) | {name for name in captured if is_alphanumeric(name)}
+
+
+def shortcut_label(name):
+    if is_function(name):
+        return "F" + str(int(name[2:]))
+    if name in KEYPAD_CODES:
+        return name
+    return label(name)
+
+
+def shortcut_display(name):
+    if name == "NMLK":
+        return "Num Lock"
+    if name in KEYPAD_CODES:
+        return "Num " + next(item[1] for item in KEYPAD if item[0] == name)
+    return display(name) if not is_function(name) else shortcut_label(name)
+
+
+def row_geometry(geometry, positions):
+    """Use a conventional row arrangement; this is not physical measurement."""
+    if geometry in {"ansi", "iso", "jis"}:
+        return geometry
+    if {"AE13", "AB11"} & set(positions):
+        return "jis"
+    if "LSGT" not in positions and _CORE <= positions:
+        return "ansi"
+    return "iso"

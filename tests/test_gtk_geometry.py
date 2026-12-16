@@ -1,0 +1,45 @@
+"""Integration with real GTK widgets; safe to skip on headless CI."""
+import unittest
+from unittest.mock import patch
+
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    GTK_READY = Gtk.init_check()[0]
+except (ImportError, ValueError):
+    GTK_READY = False
+
+from uok_backends import physical_keys
+
+
+@unittest.skipUnless(GTK_READY, "GTK display unavailable")
+class GtkGeometryTests(unittest.TestCase):
+    def test_keypad_function_and_altgr_share_selected_geometry(self):
+        from uok_backends import shortcut_editor
+        window = Gtk.Window()
+        panel = shortcut_editor.ShortcutPanel(
+            window, positions=physical_keys.ISO_POSITIONS, functions=[("FK01", "F1", 1.0)],
+            keypad=True, original_symbols={"AC01": ["a", "A", "at", "U20AC"]}, geometry="iso")
+        window.add(panel)
+        try:
+            self.assertIn("F1", panel.keys)
+            self.assertIn("KP7", panel.keys)
+            self.assertIn("LSGT", panel.keys)
+            altgr = next(w for w in panel.mods if w.get_label() == "AltGr")
+            altgr.set_active(True)
+            self.assertIn("at", panel.keys["A"].get_tooltip_text())
+            self.assertEqual(panel.physical("KP7"), "Ctrl+Altgr+KP7")
+            panel.set_positions(physical_keys.ISO_POSITIONS - {"LSGT"}, keypad=False,
+                                functions=[("FK24", "F24", 1.0)], geometry="ansi")
+            self.assertNotIn("KP7", panel.keys)
+            self.assertNotIn("LSGT", panel.keys)
+            self.assertIn("F24", panel.keys)
+            self.assertNotIn("F1", panel.keys)
+            panel.data["rules"]["Ctrl+Altgr+A"] = "Ctrl+Altgr+B"
+            panel.data["rules"]["Ctrl+A"] = "Ctrl+Z"
+            with patch.object(shortcut_editor, "message", return_value=True):
+                panel.reset_selected_layer()
+            self.assertEqual(panel.data["rules"], {"Ctrl+A": "Ctrl+Z"})
+        finally:
+            window.destroy()

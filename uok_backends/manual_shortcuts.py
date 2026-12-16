@@ -287,8 +287,13 @@ def verify_shared(km, config, manifest):
             target = expected.get((mask, key))
             sample = (target_sample(target, state) if target is not None else
                       model.references.samples(config["reference"], state)[key])
-            if km.sample(key, state, group) != sample:
-                raise ValueError(f"{mask} {key}: el grupo compartido altera el símbolo o los modificadores")
+            actual = km.sample(key, state, group)
+            if actual != sample:
+                lock_note = " + Caps Lock" if lock else ""
+                raise ValueError(
+                    f"Referencia {config['reference']}, {mask}{lock_note}, tecla {key}: "
+                    f"el grupo compartido altera el símbolo o los modificadores "
+                    f"(esperado {sample}, obtenido {actual}). La publicación no es segura.")
 
 
 # Only generated user publications carry this header. Original symbols stay

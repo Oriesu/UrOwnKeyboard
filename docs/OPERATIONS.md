@@ -122,3 +122,42 @@ uok cleanup-wayland --dry-run
 ```
 
 Consulta también la [referencia CLI](CLI.md) y las [limitaciones de compatibilidad](COMPATIBILITY.md).
+
+### Editor: geometría y capas
+
+El selector de geometría del editor permite usar las capacidades anunciadas por
+Linux automáticamente, representar la distribución XKB, o elegir una plantilla
+ANSI, ISO o JIS. Son plantillas orientativas: sysfs no determina la forma
+física ni el porcentaje de tamaño del teclado. El bloque numérico se puede activar
+manualmente y una tecla capturada permanece disponible aunque se cambie de
+plantilla. No se eliminan ediciones ni reglas al cambiar de vista.
+
+El panel de atajos comparte las filas y el bloque numérico del editor. AltGr y
+Shift+AltGr permiten consultar los niveles nominales del símbolo original, sin
+afirmar que todos los tipos XKB o estados de NumLock correspondan a esos niveles.
+Restablecer capa elimina las asignaciones manuales cuyo primer paso tiene
+exactamente los modificadores seleccionados, conserva las demás y no modifica la
+referencia. La operación solo se persiste al guardar.
+
+F1–F24 y las posiciones del teclado numérico se pueden capturar y asignar en la
+simulación local; no se anuncian como remapeos globales si el compilador los
+rechaza. KP7 es una posición física distinta de la tecla 7 de la fila superior;
+KP_7 es un keysym lógico, no una posición.
+
+### Comprobación del catálogo de referencias
+
+```bash
+python3 -m uok_backends.references
+python3 -m unittest discover -s tests -p test_references.py -v
+/usr/bin/python3 -m unittest discover -s tests -p test_gtk_geometry.py -v
+```
+
+La primera orden comprueba los niveles Normal y Shift de las referencias XKB
+instaladas sin cambiar la configuración. En el entorno Debian 13 de desarrollo se
+pudieron leer 592 de 593 referencias externas; `custom` necesita sus propios
+símbolos. Esto no certifica la publicación. Las pruebas de grupos mixtos y
+modificadores se ampliaron a variantes de distintos alfabetos. En combinaciones
+con el perfil base Dvorak, Colemak y Neo han mostrado discrepancias de Caps Lock
+en grupos de atajos compartidos; la verificación debe seguir rechazando los
+mapas que no reproducen los símbolos y modificadores previstos. No es un rechazo
+general de todas las configuraciones de esas dos referencias.

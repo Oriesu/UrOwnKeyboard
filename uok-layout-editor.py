@@ -104,10 +104,15 @@ _EDITOR_LABELS = {"TLDE": "º", "AE11": "'", "AE12": "¡", "AD11": "`",
                   "LSGT": "<", "AB10": "-"}
 
 
-def layout_rows(positions):
+def layout_rows(positions, geometry="iso"):
+    frames = list(_ROW_FRAMES)
+    if geometry == "ansi":
+        frames[1] = (frames[1][0], ())
+        frames[2] = (frames[2][0], (("RTRN", "Enter", 2.15),))
+        frames[3] = ((("LFSH", "Shift", 2.25),), frames[3][1])
     return [before + tuple((key, _EDITOR_LABELS.get(key, physical_keys.display(key)), 1.0)
                            for key in row) + after
-            for row, (before, after) in zip(physical_keys.rows(positions), _ROW_FRAMES)] + [_BOTTOM_ROW]
+            for row, (before, after) in zip(physical_keys.rows(positions, geometry), frames)] + [_BOTTOM_ROW]
 
 
 KEYD_SOURCE_MODIFIERS = [("Ctrl","control","C"),("Alt","alt","A"),("Shift","shift","S"),("Super","meta","M"),("AltGr","altgr","G")]
@@ -938,8 +943,11 @@ class UokLayoutEditor(Gtk.Window):
         self.layout_keycodes = parse_keycodes(text)
         self.keycode_to_name = physical_keys.session_keycodes()
         self.captured_positions = set()
-        self.positions = physical_keys.layout_positions(self.layout_keycodes, self.base_symbols)
-        self.layout_rows = layout_rows(self.positions)
+        self.hardware_keys = physical_keys.hardware_positions()
+        self.geometry = "auto"
+        self.positions = physical_keys.visible_positions(self.layout_keycodes, self.base_symbols,
+                                                        self.hardware_keys, geometry=self.geometry)
+        self.layout_rows = layout_rows(self.positions, physical_keys.row_geometry(self.geometry, self.positions))
         self.include_name = xkb_include_from_current()
         self.changes = {}
         self.buttons = {}
@@ -947,7 +955,6 @@ class UokLayoutEditor(Gtk.Window):
         self.keyd_block_all_shortcuts = False
         self.keyd_rows = []
         self.extra_keys = []
-        self.hardware_keys = physical_keys.hardware_positions()
         self.captured_special = set()
         self.function_key_row = physical_keys.function_row(self.hardware_keys)
         self.show_keypad = physical_keys.has_numeric_keypad(self.hardware_keys)
@@ -978,6 +985,13 @@ class UokLayoutEditor(Gtk.Window):
         geometry = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         geometry.set_margin_start(8)
         right.pack_start(geometry, False, False, 0)
+        self.geometry_selector = Gtk.ComboBoxText()
+        for code, label in physical_keys.GEOMETRIES.items():
+            self.geometry_selector.append(code, label)
+        self.geometry_selector.set_active_id(self.geometry)
+        self.geometry_selector.connect("changed", self.on_geometry_change)
+        geometry.pack_start(Gtk.Label(label="Geometría:"), False, False, 0)
+        geometry.pack_start(self.geometry_selector, False, False, 0)
         self.keypad_toggle = Gtk.CheckButton(label="Teclado numérico")
         self.keypad_toggle.set_active(self.show_keypad)
         self.keypad_toggle.connect("toggled", self.on_keypad_toggle)
@@ -1235,9 +1249,10 @@ class UokLayoutEditor(Gtk.Window):
         self.base_symbols = parsed
         self.layout_keycodes = parse_keycodes(text)
         self.keycode_to_name = physical_keys.session_keycodes()
-        self.positions = (physical_keys.layout_positions(self.layout_keycodes, self.base_symbols)
-                          | self.captured_positions)
-        self.layout_rows = layout_rows(self.positions)
+        self.positions = physical_keys.visible_positions(
+            self.layout_keycodes, self.base_symbols, self.hardware_keys, self.captured_positions,
+            self.geometry)
+        self.layout_rows = layout_rows(self.positions, physical_keys.row_geometry(self.geometry, self.positions))
         self.function_key_row = physical_keys.function_row(self.hardware_keys, self.captured_special)
         self.include_name = include
         self.changes.clear()
@@ -1767,8 +1782,25 @@ class UokLayoutEditor(Gtk.Window):
         if response == Gtk.ResponseType.OK and filename:
             Path(filename).write_text(content, encoding="utf-8")
             self.message("keyd.conf exportado", filename)
+    def sync_shortcut_geometry(self):
+        if getattr(self, "shortcut_panel", None):
+            self.shortcut_panel.set_positions(self.positions, functions=self.function_key_row,
+                                             keypad=self.show_keypad, original_symbols=self.base_symbols,
+                                             geometry=physical_keys.row_geometry(self.geometry, self.positions))
+
+    def on_geometry_change(self, selector):
+        self.geometry = selector.get_active_id() or "auto"
+        self.positions = physical_keys.visible_positions(
+            self.layout_keycodes, self.base_symbols, self.hardware_keys, self.captured_positions,
+            self.geometry)
+        # Do not discard edits if the selected template hides their keys.
+        self.layout_rows = layout_rows(self.positions, physical_keys.row_geometry(self.geometry, self.positions))
+        self.sync_shortcut_geometry()
+        self.draw_keyboard()
+
     def on_keypad_toggle(self, button):
         self.show_keypad = button.get_active()
+        self.sync_shortcut_geometry()
         self.draw_keyboard()
 
     def draw_keyboard(self):
@@ -1802,6 +1834,12 @@ class UokLayoutEditor(Gtk.Window):
         additional_items = [(code, code, 1.2) for code in self.extra_keys
                             if code not in function_codes and
                             (not self.show_keypad or code not in physical_keys.KEYPAD_CODES)]
+        visible_codes = {code for row in self.layout_rows for code, _, _ in row} | function_codes
+        if self.show_keypad:
+            visible_codes |= physical_keys.KEYPAD_CODES
+        listed = {code for code, _, _ in additional_items}
+        additional_items.extend((code, physical_keys.display(code), 1.2) for code in sorted(self.changes)
+                                if code not in visible_codes and code not in listed)
         if additional_items:
             self.keyboard_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
             label = Gtk.Label(label="Teclas adicionales del mapa XKB")
@@ -1891,6 +1929,7 @@ class UokLayoutEditor(Gtk.Window):
             if physical_keys.is_function(code):
                 self.captured_special.add(code)
                 self.function_key_row = physical_keys.function_row(self.hardware_keys, self.captured_special)
+                self.sync_shortcut_geometry()
                 self.draw_keyboard()
                 return
             if code in physical_keys.KEYPAD_CODES:
@@ -1904,9 +1943,8 @@ class UokLayoutEditor(Gtk.Window):
             if code not in known and code not in self.extra_keys:
                 if physical_keys.is_alphanumeric(code):
                     self.positions = self.positions | {code}
-                    self.layout_rows = layout_rows(self.positions)
-                    if self.shortcut_panel:
-                        self.shortcut_panel.set_positions(self.positions)
+                    self.layout_rows = layout_rows(self.positions, physical_keys.row_geometry(self.geometry, self.positions))
+                    self.sync_shortcut_geometry()
                 else:
                     self.extra_keys.append(code)
                 self.buttons.clear()
@@ -1968,7 +2006,9 @@ class UokLayoutEditor(Gtk.Window):
         profile = next((p for p in profile_store.load_profiles() if p["id"] == profile_id), None)
         try:
             panel = shortcut_editor.ShortcutPanel(self, profile, name, lambda: self.on_save(None),
-                                                  positions=self.positions)
+                                                  positions=self.positions, functions=self.function_key_row,
+                                                  keypad=self.show_keypad, original_symbols=self.base_symbols,
+                                             geometry=physical_keys.row_geometry(self.geometry, self.positions))
             self.shortcut_panel = panel
             if not is_gnome_wayland():
                 panel.notebook.append_page(self.build_keyd_editor(), Gtk.Label(label="keyd · X11"))

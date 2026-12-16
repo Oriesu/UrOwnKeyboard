@@ -96,3 +96,35 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(b.resolve(self.data, "Ctrl+AE11"), "Ctrl+minus")
         self.assertEqual(b.resolve(self.data, "Ctrl+Shift+AE11"), "Ctrl+Shift+underscore")
         self.assertIsNone(b.automatic(self.data, "Ctrl+Altgr+1"))
+
+    def test_reset_exact_layer_preserves_reference_and_other_layers(self):
+        for source, target in (("Ctrl+H", "undo"), ("Ctrl+K, C", "copy"),
+                               ("Ctrl+Shift+H", "redo"), ("Alt+H", "paste"),
+                               ("Ctrl+Altgr+1", "Ctrl+Altgr+2")):
+            b.assign(self.data, source, target)
+        result = b.reset_layer(self.data, ["Ctrl"])
+        self.assertEqual(set(result["rules"]), {"Ctrl+Shift+H", "Alt+H", "Ctrl+Altgr+1"})
+        self.assertEqual(result["reference"], self.data["reference"])
+        self.assertEqual(len(self.data["rules"]), 5)
+        self.assertEqual(b.layer_rules(self.data, ["altgr", "ctrl"]), ["Ctrl+Altgr+1"])
+
+    def test_special_keys_are_physical_and_draft_when_not_supported(self):
+        b.assign(self.data, "Ctrl+KP7", "Ctrl+Z")
+        b.assign(self.data, "Alt+F24", "Alt+F1")
+        b.assign(self.data, "Ctrl+H", "Ctrl+KP_Home")
+        live, drafts = b.project(self.data)
+        self.assertFalse(live["bindings"])
+        self.assertEqual(set(drafts), {"Ctrl+KP7", "Alt+F24", "Ctrl+H"})
+        self.assertEqual(b.steps("Ctrl+KP_1"), "Ctrl+KP_1")
+        self.assertNotEqual(b.trigger("Ctrl+KP1"), b.trigger("Ctrl+1"))
+        self.assertEqual(b.trigger("Alt+FK24"), "Alt+F24")
+        self.assertEqual(b.parse_json(json.dumps(self.data)), self.data)
+
+    def test_original_preview_normal_shift_altgr_and_combination(self):
+        symbols = ["a", "A", "at", "U20AC"]
+        self.assertEqual(b.original_level(symbols, ["ctrl"]), "a")
+        self.assertEqual(b.original_level(symbols, ["shift"]), "A")
+        self.assertEqual(b.original_level(symbols, ["ctrl", "altgr"]), "at")
+        self.assertEqual(b.original_level(symbols, ["shift", "altgr"]), "U20AC")
+        self.assertIsNone(b.original_level(["a", "A"], ["altgr"]))
+        self.assertIsNone(b.original_level(["NoSymbol"], []))

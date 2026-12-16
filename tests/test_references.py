@@ -58,7 +58,9 @@ class ReferencesTests(unittest.TestCase):
     @unittest.skipUnless(ctypes.util.find_library("xkbcommon") and
                          Path("/usr/share/X11/xkb/symbols/us").exists(), "no XKB")
     def test_shared_numeric_punctuation_and_iso_across_references(self):
-        for ref in ("qwerty", "qwertz", "azerty", "es", "us+dvorak", "ru", "gr"):
+        for ref in ("qwerty", "qwertz", "azerty", "es", "us+dvorak", "ru", "gr",
+                    "fr+bepo", "jp", "ara", "il", "in", "th", "ua",
+                    "ru+phonetic", "gb+extd", "latam", "br", "es+cat", "es+nodeadkeys"):
             if ref not in references.catalogue():
                 continue
             with self.subTest(reference=ref):
@@ -138,3 +140,33 @@ class ReferencesTests(unittest.TestCase):
     def test_actions_roundtrip(self):
         for name, (_, _, combo) in b.CATALOG.items():
             self.assertEqual(b.steps(name), combo or name)
+
+    def test_audit_reports_unavailable_without_hiding_other_references(self):
+        with patch.object(references, "catalogue", return_value={"original": (), "es": (), "custom": ()}), \
+             patch.object(references, "letters", side_effect=[{}, {}, ValueError("missing symbols")]):
+            self.assertEqual(references.audit_levels(), {"es": None, "custom": "missing symbols"})
+
+    def test_validation_reports_reference_and_caps_lock(self):
+        # A map with a physical Caps Lock key cannot always share a reference
+        # that maps Caps to a different modifier or BackSpace.
+        config, _ = b.project({"version": 2, "reference": "qwerty", "rules": {
+            "Ctrl+H": "undo", "Ctrl+Shift+H": "redo", "Alt+V": "Alt+B"}})
+        _, _, states = compiler.plan(config)
+        manifest = {"states": states}
+        class InconsistentMap:
+            def sample(self, key, state, group=0):
+                shift, lock, ctrl, alt, super_, altgr = state
+                mask = compiler.model.state_key([m for m,on in zip(
+                    compiler.model.MODIFIERS, (ctrl, alt, super_, shift, altgr)) if on])
+                if not any((ctrl, alt, super_, altgr)):
+                    return compiler.target_symbol("z", shift), ()
+                overrides = {("ctrl", "AC06"): "z", ("ctrl+shift", "AC06"): "z",
+                             ("alt", "AB04"): "b"}
+                target = overrides.get((mask, key))
+                expected = (compiler.target_sample(target, state) if target else
+                            references.samples("qwerty", state)[key])
+                if lock:
+                    return ("NoSymbol", ())
+                return expected
+        with self.assertRaisesRegex(ValueError, "Referencia qwerty.*Caps Lock.*publicación no es segura"):
+            compiler.verify_shared(InconsistentMap(), config, manifest)

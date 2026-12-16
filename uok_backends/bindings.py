@@ -1,7 +1,7 @@
 """One physical trigger per profile. Logical targets never recurse."""
 import json
 import re
-from . import profile_shortcuts as service, shortcut_model as model, manual_shortcuts
+from . import profile_shortcuts as service, shortcut_model as model, manual_shortcuts, physical_keys
 
 # The third field is a conventional accelerator, not an application guarantee.
 CATALOG = {
@@ -67,7 +67,15 @@ for number in range(1, 5):
 LABELS = {v: k for k, v in service.PHYSICAL.items()}
 ALIASES = {value[2]: key for key, value in CATALOG.items() if value[2]}
 SPECIAL = "Tab Return Space Escape BackSpace Delete Left Right Up Down Home End".split()
-SPECIAL += ["F" + str(i) for i in range(1, 13)]
+SPECIAL += ["F" + str(i) for i in range(1, 25)]
+SPECIAL += sorted(physical_keys.KEYPAD_CODES)
+# Logical keypad keysyms differ from physical positions (NumLock changes
+# what the key emits); never normalize KP_1 to the ordinary number 1.
+LOGICAL_SPECIAL = [name for name in SPECIAL if name not in physical_keys.KEYPAD_CODES]
+LOGICAL_SPECIAL += ["KP_" + name for name in (
+    *map(str, range(10)), "Add", "Subtract", "Multiply", "Divide", "Decimal",
+    "Separator", "Enter", "Equal", "Home", "End", "Left", "Right", "Up",
+    "Down", "Prior", "Next", "Begin", "Insert", "Delete")]
 
 
 class Conflict(ValueError):
@@ -85,10 +93,12 @@ def chord(value, physical=True, first=True):
     key = raw.upper()
     if physical:
         key = LABELS.get(key, key)
+        if physical_keys.is_function(key):
+            key = physical_keys.shortcut_label(key)
         if key not in service.PHYSICAL:
             key = next((name for name in SPECIAL if name.upper() == key), None)
     else:
-        special = next((name for name in SPECIAL if name.upper() == key), None)
+        special = next((name for name in LOGICAL_SPECIAL if name.upper() == key), None)
         if special:
             key = special
         else:
@@ -197,6 +207,29 @@ def save(profile, data, directory):
 def display_target(symbol):
     # Keep historical ASCII letter labels, but do not uppercase keysym names.
     return symbol.upper() if re.fullmatch(r"[a-z]", symbol) else symbol
+
+
+
+def layer_rules(data, modifiers):
+    """Keys whose first stroke uses exactly the selected layer."""
+    layer = model.modifiers([m.lower() for m in modifiers])
+    return [key for key in data["rules"]
+            if key.split(", ", 1)[0].split("+")[:-1] == [m.title() for m in layer]]
+
+
+def reset_layer(data, modifiers):
+    result = decode(data)
+    for key in layer_rules(result, modifiers):
+        del result["rules"][key]
+    return result
+
+
+def original_level(symbols, modifiers):
+    """Display the selected ordinary XKB level, not a simulated key event."""
+    level = int("shift" in modifiers) + 2 * int("altgr" in modifiers)
+    if level >= len(symbols) or symbols[level] in {"", "NoSymbol", "VoidSymbol"}:
+        return None
+    return symbols[level]
 
 
 def automatic(data, key):

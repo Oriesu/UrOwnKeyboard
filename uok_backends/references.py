@@ -63,3 +63,32 @@ def letters(ref, shifted):
     from .profile_shortcuts import PHYSICAL
     values = samples(ref, (shifted, False, False, False, False, False))
     return {label: values[key][0] for label, key in PHYSICAL.items()}
+
+
+def audit_levels():
+    """Inspect Normal and Shift for all installed catalog entries.
+
+    This is not a publication or compatibility certification: variants can
+    still change modifier topology, require an IME, or fail group validation.
+    """
+    result = {}
+    for ref in catalogue():
+        if ref == "original":
+            continue
+        try:
+            letters(ref, False)
+            letters(ref, True)
+        except (OSError, ValueError) as exc:
+            result[ref] = str(exc)
+        else:
+            result[ref] = None
+    return result
+
+
+if __name__ == "__main__":
+    results = audit_levels()
+    failures = {ref: reason for ref, reason in results.items() if reason is not None}
+    print(f"Normal/Shift: {len(results) - len(failures)}/{len(results)} available references")
+    for ref, reason in failures.items():
+        print(f"  {ref}: {reason}")
+    print("This audit does not certify publication or global shortcuts.")
