@@ -53,22 +53,37 @@ class ShortcutPanel(Gtk.Box):
             {"version": 2, "reference": "original", "rules": {}})
         self.original = b.decode(self.data)
         self.editing = None
-        self.title = Gtk.Label(xalign=0, ellipsize=3)
-        self.title.set_text("Atajos · " + (profile["name"] if profile else name + " (copia nueva)"))
-        self.title.get_style_context().add_class("heading")
-        self.reference_picker = combo(["Original", "QWERTY", "QWERTZ", "AZERTY"])
-        self.reference_picker.set_active(b.model.REFERENCES.index(self.data["reference"]))
-        self.reference_picker.connect("changed", self.reference)
+        self.name = profile["name"] if profile else name + " (copia nueva)"
         self.save_btn = button("Guardar atajos" if profile else "Crear copia UOK…",
                                self.save if profile else create)
         self.save_btn.get_style_context().add_class("suggested-action")
-        top = row(self.title, Gtk.Label(label="Referencia"), self.reference_picker,
-                  button("Añadir atajo…", self.edit_rule), self.save_btn)
-        top.set_child_packing(self.title, True, True, 0, Gtk.PackType.START)
-        self.pack_start(top, False, False, 0)
         self.notebook = Gtk.Notebook()
+        self.notebook.set_scrollable(True)
+        self.notebook.set_tab_pos(Gtk.PositionType.TOP)
+        self.notebook.set_action_widget(self.save_btn, Gtk.PackType.END)
+        self.save_btn.show()
         self.pack_start(self.notebook, True, True, 0)
+        refs = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=4)
+        self.ref_search = Gtk.SearchEntry(placeholder_text="Buscar distribución de referencia o variante…")
+        self.ref_label = Gtk.Label(xalign=0, ellipsize=3)
+        refs.pack_start(row(self.ref_search, self.ref_label), False, False, 0)
+        self.ref_items = Gtk.ListStore(str, str, str)
+        self.ref_view = Gtk.TreeView(model=self.ref_items, headers_visible=False)
+        self.ref_view.get_selection().set_mode(Gtk.SelectionMode.NONE)
+        for i in range(3):
+            col = Gtk.TreeViewColumn("", Gtk.CellRendererText(), text=i)
+            col.set_expand(i == 1)
+            self.ref_view.append_column(col)
+        self.ref_view.connect("row-activated", self.select_reference)
+        self.ref_view.set_activate_on_single_click(True)
+        self.ref_view.set_enable_search(False)
+        self.ref_search.connect("search-changed", self.filter_references)
+        ref_scroll = Gtk.ScrolledWindow()
+        ref_scroll.add(self.ref_view)
+        refs.pack_start(ref_scroll, True, True, 0)
+        self.notebook.append_page(refs, Gtk.Label(label="Referencia"))
         rules = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=4)
+        rules.pack_start(row(button("Añadir atajo…", self.edit_rule)), False, False, 0)
         self.rules = self.listbox(rules)
         self.notebook.append_page(rules, Gtk.Label(label="Personalizados"))
         actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=4)
@@ -135,8 +150,36 @@ class ShortcutPanel(Gtk.Box):
     def physical(self, letter):
         return "+".join([w.get_label() for w in self.mods if w.get_active()] + [letter])
 
-    def reference(self, *_):
-        self.data["reference"] = b.model.REFERENCES[self.reference_picker.get_active()]
+    def filter_references(self, *_):
+        import unicodedata
+        def normalized(value):
+            return "".join(ch for ch in unicodedata.normalize("NFD", value.casefold())
+                           if not unicodedata.combining(ch))
+        catalog = b.model.references.catalogue()
+        active = self.data["reference"]
+        self.ref_label.set_text("Actual · " + catalog[active][0])
+        self.ref_label.set_max_width_chars(32)
+        self.ref_label.set_tooltip_text(catalog[active][0])
+        query = normalized(self.ref_search.get_text()).split()
+        self.ref_items.clear()
+        for key in [active] + [k for k in catalog if k != active]:
+            label = catalog[key][0]
+            text = normalized(label + " " + key)
+            if all(word in text for word in query):
+                self.ref_items.append(("✓" if key == active else "", label, key))
+        if not len(self.ref_items):
+            self.ref_items.append(("", "No se encontraron distribuciones", ""))
+
+    def select_reference(self, view, path, column):
+        selected = self.ref_items[path][2]
+        if not selected or selected == self.data["reference"]:
+            return
+        if selected != "original":
+            try:
+                b.model.references.letters(selected, False)
+            except (OSError, ValueError):
+                return message(self.window, "No se pudo cargar esta variante en el equipo.")
+        self.data["reference"] = selected
         self.refresh()
 
     def choose(self, key):
@@ -156,11 +199,11 @@ class ShortcutPanel(Gtk.Box):
         self.source.set_text(key)
         self.target = Gtk.Entry(placeholder_text="Ej. Ctrl+Z")
         current = self.data["rules"].get(key, "")
-        choices = [""] + list(b.CATALOG) + ["disabled"]
+        choices = [""] + list(b.CATALOG)
         picker = combo(["Enviar combinación o macro"] + [
-            label + ("  ·  " + target if target else "  ·  Solo simulación")
-            for _, label, target in b.CATALOG.values()] + ["Desactivar · Solo simulación"])
-        self.target.set_text(current)
+            label + ("  ·  " + target if target else "  ·  Sin soporte global")
+            for _, label, target in b.CATALOG.values()])
+        self.target.set_text("" if current == "disabled" else current)
         area.add(Gtk.Label(label="Al pulsar", xalign=0))
         area.add(row(self.source, button("Capturar", lambda: self.capture(False)),
                      button("Añadir paso", lambda: self.capture(True))))
@@ -169,10 +212,15 @@ class ShortcutPanel(Gtk.Box):
         custom = row(self.target, button("Capturar", lambda: self.capture(False, True)),
                      button("Añadir paso", lambda: self.capture(True, True)))
         area.add(custom)
+        block = Gtk.CheckButton(label="Bloquear esta combinación (solo prueba local)")
+        block.set_active(current == "disabled")
+        block.set_tooltip_text("En la prueba no produce ninguna acción. Fuera del editor sigue funcionando la referencia.")
+        area.add(block)
         hint = Gtk.Label(xalign=0, wrap=True, max_width_chars=58)
         area.add(hint)
         def preview(*_):
-            selected = choices[picker.get_active()]
+            selected = "disabled" if block.get_active() else choices[picker.get_active()]
+            picker.set_sensitive(not block.get_active())
             custom.set_visible(not selected)
             try:
                 src = b.trigger(self.source.get_text())
@@ -182,11 +230,12 @@ class ShortcutPanel(Gtk.Box):
                     trial["rules"].pop(self.editing, None)
                 b.assign(trial, src, dst, True)
                 _, drafts = b.project(trial)
-                hint.set_text("Solo simulación. La referencia seguirá activa." if src in drafts
+                hint.set_text("Solo funciona en la prueba del editor. La referencia seguirá activa fuera de UOK." if src in drafts
                               else src + " → " + b.describe(dst))
             except ValueError as exc:
                 hint.set_text(str(exc) if self.source.get_text() and (selected or self.target.get_text())
                               else "Captura la combinación y elige qué debe hacer.")
+        block.connect("toggled", preview)
         picker.connect("changed", preview)
         self.source.connect("changed", preview)
         self.target.connect("changed", preview)
@@ -195,7 +244,7 @@ class ShortcutPanel(Gtk.Box):
         preview()
         try:
             while dialog.run() == Gtk.ResponseType.OK:
-                dst = choices[picker.get_active()] or self.target.get_text()
+                dst = "disabled" if block.get_active() else choices[picker.get_active()] or self.target.get_text()
                 if self.apply(self.source.get_text(), dst):
                     break
         finally:
@@ -207,24 +256,29 @@ class ShortcutPanel(Gtk.Box):
         line.pack_start(Gtk.Label(label=label, xalign=0, ellipsize=3), True, True, 0)
         info = Gtk.Label(label=detail, xalign=1, ellipsize=3)
         info.set_tooltip_text(detail)
+        if detail.startswith("Sin asignar"):
+            info.get_style_context().add_class("dim-label")
         line.pack_start(info, True, True, 0)
         line.pack_start(button("Editar…" if edit else "Asignar…", callback), False, False, 0)
         return line
 
     def refresh(self, *_):
+        if not _ or _[0] is not self.search:
+            self.filter_references()
         for widget in (self.actions, self.rules):
             for child in widget.get_children():
                 child.destroy()
+        live, drafts = b.split_rules(self.data)
         try:
-            _, drafts = b.project(self.data)
+            b.manual_shortcuts.plan(live)
             note = "Cambios sin guardar" if self.dirty else "Sin cambios pendientes"
             if drafts:
-                note += f" · {len(drafts)} solo en simulación"
+                note += f" · {len(drafts)} solo en la prueba del editor"
             self.save_btn.set_sensitive(self.dirty)
         except ValueError as exc:
-            drafts = self.data["rules"]
-            note = str(exc)
+            note = "No se puede guardar. " + str(exc)
             self.save_btn.set_sensitive(False)
+        note = self.name + " · " + note
         self.status.set_text(note)
         self.status.set_tooltip_text(note)
         for letter, key in self.keys.items():
@@ -232,19 +286,33 @@ class ShortcutPanel(Gtk.Box):
             key.set_sensitive("+" in src)
             val = self.data["rules"].get(src) or b.automatic(self.data, src)
             label = (val.split("+")[-1] if val and "+" in val and "," not in val else "…" if val else "·")
+            if len(label) > 4:
+                label = "…"
             key.set_label(letter + "\n" + label + ("*" if src in self.data["rules"] else ""))
             key.set_tooltip_text(src + " → " + b.describe(val or "Original"))
         for name, (category, label, combo_key) in b.CATALOG.items():
             if self.category.get_active_text() not in ("Todas", category):
                 continue
-            shortcuts = " · ".join(b.sources(self.data, name)).replace("(auto)", "(automático)")
-            detail = shortcuts or ("Sin asignar" if combo_key else "Solo simulación")
+            shortcuts = " · ".join((key + " (prueba local)" if key in drafts else key)
+                                   for key in b.sources(self.data, name)).replace("(auto)", "(automático)")
+            detail = shortcuts or "Sin asignar"
+            if not combo_key:
+                detail += " · Sin soporte global"
             if self.search.get_text().casefold() in (category + " " + label + " " + detail).casefold():
-                self.actions.add(self.item(label, detail, lambda n=name: self.edit_rule(action=n)))
+                line = self.item(label, detail, lambda n=name: self.edit_rule(action=n))
+                manual = [k for k, v in self.data["rules"].items() if v == (combo_key or name)]
+                if manual:
+                    line.pack_start(button("Desvincular…", lambda n=name, keys=manual:
+                                           self.unlink_action(n, keys)), False, False, 0)
+                self.actions.add(line)
         if not self.actions.get_children():
             self.actions.add(Gtk.Label(label="No hay acciones que coincidan."))
         for src, dst in self.data["rules"].items():
-            detail = b.describe(dst) + (" · Solo simulación" if src in drafts else "")
+            detail = b.describe(dst)
+            if src in drafts:
+                detail += " · Solo en la prueba del editor"
+            elif self.original["rules"].get(src) != dst:
+                detail += " · Sin guardar"
             line = self.item(src, detail, lambda k=src: self.choose(k), True)
             line.pack_start(button("Quitar", lambda k=src: self.remove_rule(k)), False, False, 0)
             self.rules.add(line)
@@ -252,6 +320,15 @@ class ShortcutPanel(Gtk.Box):
             self.rules.add(Gtk.Label(label="Sin atajos personalizados. Añade uno o elige una acción.", margin=10))
         self.rules.show_all()
         self.actions.show_all()
+
+    def unlink_action(self, name, keys):
+        label = b.CATALOG[name][1]
+        if message(self.window, f"¿Quitar los atajos personalizados de {label}?\n"
+                   + " · ".join(keys) + "\nSe recuperarán los atajos automáticos.",
+                   True, "Desvincular"):
+            for key in keys:
+                del self.data["rules"][key]
+            self.refresh()
 
     def remove_rule(self, key):
         del self.data["rules"][key]
@@ -275,7 +352,7 @@ class ShortcutPanel(Gtk.Box):
             return False
         self.data = temp
         self.refresh()
-        self.notebook.set_current_page(0)
+        self.notebook.set_current_page(1)
         return True
 
     def reset_category(self):
@@ -292,7 +369,7 @@ class ShortcutPanel(Gtk.Box):
     def reset(self):
         if message(self.window, "¿Quitar todas las asignaciones y la referencia?", True):
             self.data["rules"].clear()
-            self.reference_picker.set_active(0)
+            self.data["reference"] = "original"
             self.refresh()
 
     def capture(self, append, output=False, test=False):
@@ -355,7 +432,7 @@ class ShortcutPanel(Gtk.Box):
                     temp = b.parse_json(path.read_text(encoding="utf-8"))
                     b.project(temp)
                     self.data = temp
-                    self.reference_picker.set_active(b.model.REFERENCES.index(temp["reference"]))
+                    self.ref_search.set_text("")
                     self.refresh()
         except (ValueError, OSError) as exc:
             message(self.window, exc)

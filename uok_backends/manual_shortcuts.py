@@ -46,7 +46,7 @@ def plan(data):
         state_map[key] = groups.index(signature) + 1
     # GNOME appends its locale fallback; base + at most two shortcut groups.
     if len(groups) > 2:
-        raise ValueError("This GNOME backend needs more than two distinct shortcut groups; configuration cannot be represented safely")
+        raise ValueError("Esta combinación necesita más de dos grupos de atajos. Quita una excepción o prueba la referencia Original.")
     return config, groups, state_map
 
 
@@ -62,15 +62,14 @@ def build(original, data, verify=True, *, sid=SID, variant_prefix="uok_shortcuts
     compiled = original.rstrip() + "\n"
     descriptions = []
     for index, (ref, overrides) in enumerate(groups, 1):
-        if ref != "original" and not overrides:
+        if ref in NATIVE and not overrides:
             layout, variant = NATIVE[ref]
         else:
             layout, variant = sid, f"{variant_prefix}_{index}"
             if ref == "original":
                 include = sid + "(" + sections[0] + ")"
             else:
-                native, native_variant = NATIVE[ref]
-                include = native + "(" + (native_variant or "basic") + ")"
+                include = model.references.include(ref)
             lines = [f'partial alphanumeric_keys xkb_symbols "{variant}" {{',
                      f'    include "{include}"']
             for key, letter in overrides:

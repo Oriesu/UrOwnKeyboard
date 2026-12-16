@@ -7,7 +7,8 @@ import itertools
 import re
 
 MODIFIERS = ("ctrl", "alt", "super", "shift", "altgr")
-REFERENCES = ("original", "qwerty", "qwertz", "azerty")
+from . import references
+REFERENCES = tuple(references.catalogue())
 ACTIONS = ("remap", "disabled", "desktop", "command")
 KEY = re.compile(r"[A-Z0-9]{2,8}")
 SYMBOL = re.compile(r"[A-Za-z0-9_]+")

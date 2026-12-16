@@ -22,6 +22,48 @@ CATALOG = {
     "mute": ("Sonido y medios", "Silenciar", None),
     "maximize": ("Ventanas", "Maximizar ventana", None),
 }
+CATALOG.update({
+    "new": ("Edición", "Nuevo documento", "Ctrl+N"),
+    "open": ("Edición", "Abrir documento", "Ctrl+O"),
+    "print": ("Edición", "Imprimir", "Ctrl+P"),
+    "save-as": ("Edición", "Guardar como", "Ctrl+Shift+S"),
+    "paste-text": ("Edición", "Pegar sin formato", "Ctrl+Shift+V"),
+    "new-tab": ("Navegador", "Nueva pestaña", "Ctrl+T"),
+    "close-tab": ("Navegador", "Cerrar pestaña", "Ctrl+W"),
+    "reopen-tab": ("Navegador", "Recuperar pestaña cerrada", "Ctrl+Shift+T"),
+    "reload": ("Navegador", "Recargar", "Ctrl+R"),
+    "address": ("Navegador", "Barra de direcciones", "Ctrl+L"),
+    "history": ("Navegador", "Historial", "Ctrl+H"),
+    "downloads": ("Navegador", "Descargas", "Ctrl+J"),
+})
+for category, actions in {
+    "Accesibilidad": {"reader":"Lector de pantalla", "onscreen":"Teclado en pantalla",
+        "contrast":"Alto contraste", "zoom-in":"Ampliar", "zoom-out":"Reducir",
+        "text-size":"Texto grande", "mouse-keys":"Teclas del ratón"},
+    "Capturas de pantalla": {"record":"Grabar pantalla", "shot-window":"Capturar ventana",
+        "shot-area":"Capturar una selección", "shot-full":"Capturar toda la pantalla"},
+    "Escritura": {"prev-source":"Cambiar a la fuente anterior", "compose":"Tecla de composición"},
+    "Lanzadores": {"browser":"Navegador web", "mail":"Correo electrónico", "home":"Carpeta personal",
+        "settings":"Configuración", "calculator":"Calculadora", "help":"Ayuda", "search":"Buscar aplicaciones"},
+    "Navegación": {"switch-app":"Cambiar de aplicación", "switch-system":"Cambiar entre controles del sistema",
+        "switch-same":"Cambiar entre ventanas de una aplicación", "desktop":"Mostrar el escritorio",
+        "left-space":"Área de trabajo anterior", "right-space":"Área de trabajo siguiente",
+        "move-left":"Mover ventana al área de trabajo anterior", "move-right":"Mover ventana al área siguiente",
+        "left-screen":"Mover a la pantalla izquierda", "right-screen":"Mover a la pantalla derecha"},
+    "Sistema": {"logout":"Cerrar sesión", "overview":"Vista de actividades", "notifications":"Notificaciones",
+        "run-dialog":"Ejecutar una orden", "apps":"Mostrar aplicaciones"},
+    "Sonido y medios": {"vol-up":"Subir volumen", "vol-down":"Bajar volumen", "mic":"Silenciar micrófono",
+        "play":"Reproducir o pausar", "stop":"Detener reproducción", "next":"Pista siguiente", "prev":"Pista anterior"},
+    "Ventanas": {"close":"Cerrar ventana", "minimize":"Minimizar", "restore":"Restaurar ventana",
+        "fullscreen":"Pantalla completa", "tile-left":"Ajustar a la izquierda", "tile-right":"Ajustar a la derecha",
+        "move":"Mover ventana", "resize":"Redimensionar ventana", "above":"Mantener encima"},
+}.items():
+    for action_id, label in actions.items():
+        CATALOG[action_id] = (category, label, None)
+for number in range(1, 5):
+    CATALOG[f"workspace-{number}"] = ("Navegación", f"Cambiar al área de trabajo {number}", None)
+    CATALOG[f"move-workspace-{number}"] = ("Navegación", f"Mover ventana al área de trabajo {number}", None)
+
 LABELS = {v: k for k, v in service.PHYSICAL.items()}
 ALIASES = {value[2]: key for key, value in CATALOG.items() if value[2]}
 SPECIAL = "Tab Return Space Escape BackSpace Delete Left Right Up Down Home End".split()
@@ -114,7 +156,7 @@ def load(profile):
     return data
 
 
-def project(data):
+def split_rules(data):
     data = decode(data)
     live = {"version": 1, "reference": data["reference"], "bindings": []}
     drafts = {}
@@ -129,6 +171,11 @@ def project(data):
                 live = trial
                 continue
         drafts[key] = value
+    return live, drafts
+
+
+def project(data):
+    live, drafts = split_rules(data)
     manual_shortcuts.plan(live)
     return live, drafts
 
@@ -149,10 +196,12 @@ def automatic(data, key):
     letter = parts[-1]
     if letter not in service.PHYSICAL:
         return None
-    if ref == "qwertz":
-        letter = letter.translate(str.maketrans("ZY", "YZ"))
-    elif ref == "azerty":
-        letter = letter.translate(str.maketrans("QWAZM", "AZQW,"))
+    if ref != "qwerty":
+        try:
+            symbol = model.references.letters(ref, "Shift" in parts)[letter]
+        except (OSError, ValueError):
+            return None
+        letter = symbol.upper() if len(symbol) == 1 else symbol
     return "+".join(parts[:-1] + [letter])
 
 
@@ -166,6 +215,8 @@ def describe(value):
 def sources(data, target):
     value = steps(target)
     keys = [k for k, v in data["rules"].items() if v == value]
+    if "+" not in value:
+        return keys
     mods = value.rpartition("+")[0]
     for letter in service.PHYSICAL:
         key = mods + "+" + letter
@@ -182,6 +233,7 @@ def resolve(data, source):
 
 
 def register(operations):
+    operations.add_parser("references")
     for name in ("catalog", "assign", "sequence", "macro", "resolve", "edit"):
         p = operations.add_parser(name)
         if name != "catalog":

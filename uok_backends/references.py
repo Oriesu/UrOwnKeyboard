@@ -1,0 +1,55 @@
+"""Selectable references from the installed XKB catalogue, never from profile text."""
+from functools import lru_cache
+import re
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+BUILTINS = {"original": ("Original", "", ""),
+            "qwerty": ("QWERTY · Internacional", "us", "altgr-intl"),
+            "qwertz": ("QWERTZ · Alemania", "de", ""),
+            "azerty": ("AZERTY · Francia", "fr", "")}
+LOCAL = {"es": "Español", "de": "Alemán", "us": "Inglés estadounidense",
+         "gb": "Inglés británico", "fr": "Francés", "pt": "Portugués",
+         "it": "Italiano", "latam": "Español latinoamericano", "br": "Portugués de Brasil"}
+
+
+@lru_cache(maxsize=1)
+def catalogue():
+    result = dict(BUILTINS)
+    try:
+        layouts = ET.parse(Path("/usr/share/X11/xkb/rules/evdev.xml")).findall("./layoutList/layout")
+    except (OSError, ET.ParseError):
+        return result
+    for layout in layouts:
+        name = layout.findtext("configItem/name", "")
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", name) or name.startswith("uok_"):
+            continue
+        for item in [layout] + layout.findall("variantList/variant"):
+            variant = "" if item is layout else item.findtext("configItem/name", "")
+            if variant and not re.fullmatch(r"[a-zA-Z0-9_-]+", variant):
+                continue
+            key = name + ("+" + variant if variant else "")
+            label = item.findtext("configItem/description") or key
+            if name in LOCAL:
+                label = LOCAL[name] + (" · " + label if variant else "")
+            result.setdefault(key, (label, name, variant))
+    return result
+
+
+def include(ref):
+    _, layout, variant = catalogue()[ref]
+    if not layout:
+        raise ValueError("La distribución original no tiene referencia externa")
+    return layout + ("(" + variant + ")" if variant else "")
+
+
+@lru_cache(maxsize=32)
+def letters(ref, shifted):
+    from .shortcut_layers import Keymap
+    from .profile_shortcuts import PHYSICAL
+    source = ('xkb_keymap { xkb_keycodes { include "evdev+aliases(qwerty)" }; '
+              'xkb_types { include "complete" }; xkb_compatibility { include "complete" }; '
+              'xkb_symbols { include "pc+' + include(ref) + '+inet(evdev)" }; };')
+    with Keymap(source.encode()) as km:
+        state = (shifted, False, False, False, False, False)
+        return {key: km.sample(code, state)[0] for key, code in PHYSICAL.items()}

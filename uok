@@ -421,6 +421,10 @@ def cmd_create_state_probe(args):
 def cmd_shortcuts(args):
     from uok_backends import bindings as b
     op = args.operation
+    if op == "references":
+        for key, (label, *_) in b.model.references.catalogue().items():
+            print(f"{key} · {label}")
+        return
     if op == "catalog":
         for name, (category, label, combo) in b.CATALOG.items():
             print(f"{category} · {name} · {label} · {combo or 'borrador'}")
@@ -891,7 +895,7 @@ Command-specific help:
         if operation == "import":
             command.add_argument("file", help="Shortcut configuration JSON")
         if operation == "reference":
-            command.add_argument("reference", choices=("original", "qwerty", "qwertz", "azerty"))
+            command.add_argument("reference", choices=bindings.model.REFERENCES, metavar="REFERENCIA")
         if operation in ("bind", "remove"):
             command.add_argument("source", help="Physical combination, e.g. Ctrl+H (QWERTY position)")
             command.add_argument("--with-shift", action="store_true", help="Also include its Shift version")

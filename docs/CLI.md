@@ -122,7 +122,7 @@ uok activate dvorak_esprog
   QWERTY (por ejemplo, H es la sexta letra de la fila central); la salida es
   una tecla lógica. También se aceptan códigos físicos XKB por compatibilidad.
 - `--with-shift` añade o quita ambas combinaciones de una sola vez.
-- Referencias: `original`, `qwerty`, `qwertz`, `azerty`.
+- Referencias: `original`, `qwerty`, `qwertz`, `azerty` y distribuciones instaladas del catálogo XKB. Consulta `uok shortcuts references`.
 - El perfil conserva sus símbolos originales y las configuraciones keyd
   heredadas. En GNOME Wayland UOK no aplica keyd.
 - Al editar una fuente activa publicada, UOK cambia a otra fuente XKB
@@ -199,7 +199,7 @@ aplicación. Se permite compartir un destino. Para sustituir una entrada
 manual usa `--replace`. Los conflictos de prefijo entre entradas manuales
 se rechazan. Quitar una regla recupera la referencia automática.
 
-«Probar secuencia…» reconoce pulsaciones en el diálogo con 1,5 segundos
+«Simular secuencia…» reconoce pulsaciones en el diálogo con 1,5 segundos
 entre pasos. Esc cierra la simulación. Se muestra la salida prevista sin
 enviar eventos. Las secuencias, macros, disabled, acciones del escritorio
 y remapeos no representables son borradores sin ejecución global. La
@@ -207,3 +207,18 @@ referencia subyacente sigue en vigor. Un borrador que sustituye un remapeo
 publicado retira ese remapeo. El límite de grupos se comprueba al guardar.
 La exportación JSON y show incluyen borradores en formato v2 cuando existen.
 El editor admite versiones 1 y 2. El panel keyd heredado sigue siendo independiente.
+
+
+### Referencia y asignaciones
+
+En la pestaña Referencia busca por nombre o identificador, por ejemplo
+`es` o `us+colemak`. La marca ✓ indica la referencia elegida. En Personalizados,
+«Añadir atajo» crea una excepción. Guarda los cambios con el botón de la barra.
+Las variantes disponibles dependen del catálogo XKB del equipo.
+
+«Sin asignar» indica que UOK no conoce ninguna combinación para la acción.
+«Desvincular» retira sus reglas manuales y deja actuar a la referencia.
+«Bloquear» es una prueba local y no impide que una aplicación reciba el atajo.
+Las acciones de escritorio sin soporte global solo se pueden simular.
+El límite de grupos se comprueba por separado y puede impedir guardar una
+combinación de reglas que individualmente sí serían válidas.
