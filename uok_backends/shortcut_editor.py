@@ -403,9 +403,7 @@ class ShortcutPanel(Gtk.Box):
     def function_tooltip(self, name):
         return physical_keys.function_key_tooltip(
             name, self.original_symbols.get(name, ()), advertised=self.hardware_keys,
-            captured=name in self.captured,
-            aliases=physical_keys.function_groups(self.hardware_keys, self.captured,
-                symbols=self.original_symbols).get(name, ())[1:])
+            captured=name in self.captured)
 
     def refresh_keys(self, drafts):
         mods = self.selected_modifiers()

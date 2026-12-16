@@ -257,39 +257,19 @@ def _native_special_editability(codes):
         return None  # Unknown is not proof of equivalence or remappability.
 
 
-def function_groups(advertised, captured=(), *, symbols=None):
-    """Group identical, non-editable outputs for representation only."""
+def function_row(advertised, captured=(), *, symbols=None):
+    """Expose only function/media positions the native editor can modify."""
     positions = ({f"FK{i:02}" for i in range(1, 13)}
                  if advertised is None else set(advertised))
     positions.update(captured)
     symbols = symbols or {}
     codes = [code for code in sorted(positions) if is_function(code)]
     codes += [code for code in sorted(positions) if media_position(code, symbols.get(code, ()))]
-    groups = {}
-    signatures = {}
-    # Do not group undefined positions, different levels, or editable keys.
-    candidates = {}
-    for code in codes:
-        signature = tuple(symbols.get(code, ()))
-        if signature and any(s.startswith("XF86") for s in signature):
-            candidates.setdefault(signature, []).append(code)
-    duplicate_codes = {code for group in candidates.values() if len(group) > 1 for code in group}
-    editable = native_special_editability(duplicate_codes)
-    for code in codes:
-        signature = tuple(symbols.get(code, ()))
-        if code in duplicate_codes and editable is not None and code not in editable:
-            if signature in signatures:
-                groups[signatures[signature]].append(code)
-                continue
-            signatures[signature] = code
-        groups[code] = [code]
-    return {code: tuple(group) for code, group in groups.items()}
-
-
-def function_row(advertised, captured=(), *, symbols=None):
-    """One visible key for each editable position or equivalent fixed output."""
+    # Fail closed if capability probing is unavailable. Neither advertised
+    # nor manually captured positions prove that inet preserves an edit.
+    editable = native_special_editability(codes) or frozenset()
     return [(code, shortcut_label(code) if is_function(code) else code, 1.0)
-            for code in function_groups(advertised, captured, symbols=symbols)]
+            for code in codes if code in editable]
 
 
 _MEDIA_NAMES = {
@@ -334,7 +314,7 @@ def function_key_legend(code, symbols, *, output=None):
     return identity + "\n" + (" / ".join(map(function_symbol_label, values)) if values else "—")
 
 
-def function_key_tooltip(code, symbols, *, advertised=None, captured=False, aliases=()):
+def function_key_tooltip(code, symbols, *, advertised=None, captured=False):
     if captured:
         evidence = "Posición capturada en el editor"
     elif advertised is not None and code in advertised:
@@ -345,9 +325,7 @@ def function_key_tooltip(code, symbols, *, advertised=None, captured=False, alia
         evidence = "Posición no anunciada por el hardware"
     values = [s for s in symbols if s not in {"NoSymbol", "VoidSymbol", ""}]
     return (f"Posición XKB: <{code}>\n{evidence}\n"
-            "Símbolos XKB: " + (" / ".join(dict.fromkeys(values)) or "Sin símbolo asignado")
-            + ("\nOtras posiciones con el mismo símbolo, agrupadas: "
-               + ", ".join(aliases) if aliases else ""))
+            "Símbolos XKB: " + (" / ".join(dict.fromkeys(values)) or "Sin símbolo asignado"))
 
 
 def has_numeric_keypad(advertised):

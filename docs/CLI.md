@@ -201,8 +201,8 @@ la geometría exacta del dispositivo ni se admiten remapeos generales de
 atajos del teclado numérico, funciones o multimedia. Fn puede ser una
 función del firmware, sin evento XKB propio. Si produce otro código, UOK
 detecta su posición cuando el dispositivo la anuncia o se captura en el
-editor. Las posiciones multimedia no editables con exactamente los mismos
-símbolos se muestran agrupadas; el tooltip conserva sus códigos. Antes de
+editor. Las posiciones de función y multimedia que no admiten una edición
+XKB comprobable no se muestran en ninguna de las tres vistas. Antes de
 editar una tecla de función o multimedia, UOK comprueba el orden de carga
 XKB y que una modificación del perfil no quede sobrescrita por inet(evdev)
 ni altere niveles superiores. No modifica firmware, controladores ni archivos

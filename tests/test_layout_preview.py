@@ -63,13 +63,19 @@ class LayoutPreviewTests(unittest.TestCase):
         def source(code):
             return ('default xkb_symbols "basic" { include "es" '
                     'key <' + code + '> { [ F35, NoSymbol, NoSymbol, NoSymbol ] }; };')
-        editable = k.native_special_editability({"FK19", "FK13", "I179"})
+        candidates = {"FK01", "FK19", "FK13", "FK22", "I179"}
+        editable = k.native_special_editability(candidates)
         if editable is None:
             self.skipTest("libxkbcommon unavailable")
+        displayed = {item[0] for item in k.function_row(candidates, symbols=symbols)}
+        if symbols.get("FK22") == ["XF86TouchpadOn"]:
+            self.assertNotIn("FK22", displayed)
         if "FK19" in editable:
+            self.assertIn("FK19", displayed)
             layout_preview.verify_special_edit(source("FK19"), "FK19", wanted, symbols.get("FK19", ()))
         if symbols.get("FK13") == ["XF86Tools"]:
             self.assertNotIn("FK13", editable)
+            self.assertNotIn("FK13", displayed)
             with self.assertRaisesRegex(ValueError, "no conserva"):
                 layout_preview.verify_special_edit(source("FK13"), "FK13", wanted, symbols.get("FK13", ()))
 

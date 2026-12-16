@@ -52,17 +52,17 @@ class GtkGeometryTests(unittest.TestCase):
         hardware = {"FK01", "FK13", "FK19", "I179"}
         symbols = {"FK01": ["F1"] * 4, "FK13": ["XF86Tools"], "I179": ["XF86Tools"]}
         window = Gtk.Window()
-        with patch.object(physical_keys, "native_special_editability", return_value=frozenset()):
+        with patch.object(physical_keys, "native_special_editability", return_value=frozenset({"FK01", "FK19"})):
             panel = shortcut_editor.ShortcutPanel(window, positions={"AC01"},
                 functions=physical_keys.function_row(hardware, symbols=symbols),
                 keypad=False, original_symbols=symbols, hardware=hardware)
         window.add(panel)
         try:
             self.assertEqual(panel.keys["F1"].get_label(), "F1")
-            self.assertEqual(panel.keys["F13"].get_label(), "FK13\nTools")
+            self.assertNotIn("F13", panel.keys)
             self.assertEqual(panel.keys["F19"].get_label(), "FK19\n—")
-            self.assertIn("no verificadas", panel.keys["F13"].get_tooltip_text())
-            self.assertNotIn("I179", panel.keys)  # displayed, but not a supported remap trigger
+            self.assertIn("no verificadas", panel.keys["F19"].get_tooltip_text())
+            self.assertNotIn("I179", panel.function_codes)  # fixed symbol is not displayed
         finally:
             window.destroy()
 

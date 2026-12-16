@@ -896,9 +896,7 @@ class UokLayoutEditor(Gtk.Window):
     def key_tooltip(self, code):
         if code in {item[0] for item in self.function_key_row}:
             return physical_keys.function_key_tooltip(code, self.function_symbols(code),
-                advertised=self.hardware_keys, captured=code in self.captured_special,
-                aliases=physical_keys.function_groups(self.hardware_keys, self.captured_special,
-                    symbols=self.base_symbols).get(code, ())[1:])
+                advertised=self.hardware_keys, captured=code in self.captured_special)
         return " / ".join(self.symbols_for_code(code))
 
     def button_label(self, code, fallback):
@@ -977,6 +975,11 @@ class UokLayoutEditor(Gtk.Window):
         dialog.destroy()
         if response == Gtk.ResponseType.OK and code:
             if physical_keys.is_function(code) or physical_keys.media_position(code, self.base_symbols.get(code, ())):
+                if code not in (physical_keys.native_special_editability((code,)) or ()):
+                    self.message("No se puede añadir esta tecla",
+                                 f"<{code}> no admite una edición XKB verificada con el backend actual.",
+                                 Gtk.MessageType.INFO)
+                    return
                 self.captured_special.add(code)
                 self.function_key_row = physical_keys.function_row(self.hardware_keys, self.captured_special, symbols=self.base_symbols)
                 self.sync_shortcut_geometry()
@@ -1170,8 +1173,7 @@ def show_layout_preview(profile_id=None, source=None):
             if code in function_codes:
                 btn = Gtk.Button(label=physical_keys.function_key_legend(code, symbols.get(code, ())))
                 btn.set_tooltip_text(physical_keys.function_key_tooltip(code, symbols.get(code, ()),
-                                                                       advertised=hardware, aliases=physical_keys.function_groups(hardware,
-                                                                           symbols=symbols).get(code, ())[1:]))
+                                                                       advertised=hardware))
                 return btn
             values = [keysym_to_text(value) if value not in ("NoSymbol", "VoidSymbol") else ""
                       for value in symbols.get(code, ())[:4]]

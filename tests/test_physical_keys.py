@@ -83,7 +83,8 @@ class PositionTests(unittest.TestCase):
             self.assertEqual(len(rows), 5)
             self.assertEqual(rows[-1][3], ("SPCE", "Space", 5.5))
             self.assertEqual(rows[1 if geometry != "ansi" else 2][-1][0], "RTRN")
-            functions = k.function_row({f"FK{i:02}" for i in range(1, 25)})
+            with patch.object(k, "native_special_editability", side_effect=frozenset):
+                functions = k.function_row({f"FK{i:02}" for i in range(1, 25)})
             wrapped = k.wrap_key_items(functions, rows)
             self.assertEqual([item for row in wrapped for item in row], functions)
             self.assertGreater(len(wrapped[0]), 12)
@@ -133,13 +134,15 @@ class HardwareGeometryTests(unittest.TestCase):
             path = root / "event1/device/capabilities/key"
             path.parent.mkdir(parents=True)
             path.write_text(" ".join(f"{word:x}" for word in reversed(words)))
-            with patch.object(k, "evdev_keycodes", return_value=codes):
+            with patch.object(k, "evdev_keycodes", return_value=codes), \
+                 patch.object(k, "native_special_editability", side_effect=frozenset):
                 advertised = k.hardware_positions(root)
                 self.assertTrue(k.has_numeric_keypad(advertised))
                 self.assertEqual([x[0] for x in k.function_row(advertised)], ["FK01", "FK02"])
                 self.assertEqual(k.function_row(advertised, {"FK24"})[-1][0], "FK24")
         self.assertFalse(k.has_numeric_keypad(None))
-        self.assertEqual(len(k.function_row(None)), 12)
+        with patch.object(k, "native_special_editability", side_effect=frozenset):
+            self.assertEqual(len(k.function_row(None)), 12)
 
     def test_virtual_input_does_not_inflate_physical_function_inventory(self):
         import struct
@@ -191,14 +194,15 @@ class HardwareGeometryTests(unittest.TestCase):
                    "AC01": ["XF86Tools"]}
         hardware = {"FK01", "FK13", "FK19", "I179", "AC01"}
         with patch.object(k, "native_special_editability", return_value=frozenset()):
+            self.assertEqual(k.function_row(hardware, symbols=mapping), [])
+        with patch.object(k, "native_special_editability", return_value=frozenset({"FK01", "FK19", "I179", "I180"})):
             self.assertEqual([item[0] for item in k.function_row(hardware, symbols=mapping)],
-                             ["FK01", "FK13", "FK19"])
-            self.assertEqual(k.function_groups(hardware, symbols=mapping)["FK13"], ("FK13", "I179"))
-        with patch.object(k, "native_special_editability", return_value=frozenset({"I179"})):
-            self.assertEqual([item[0] for item in k.function_row(hardware, symbols=mapping)],
-                             ["FK01", "FK13", "FK19", "I179"])
+                             ["FK01", "FK19", "I179"])
+            # Capturing a fixed key cannot bypass the filter.
+            self.assertEqual([item[0] for item in k.function_row(hardware, {"FK22"}, symbols=mapping)],
+                             ["FK01", "FK19", "I179"])
         with patch.object(k, "native_special_editability", return_value=None):
-            self.assertIn("I179", k.function_groups(hardware, symbols=mapping))
+            self.assertEqual(k.function_row(hardware, symbols=mapping), [])
         self.assertEqual(k.function_key_legend("FK01", mapping["FK01"]), "F1")
         self.assertEqual(k.function_key_legend("FK13", mapping["FK13"]), "FK13\nTools")
         self.assertEqual(k.function_key_legend("FK19", mapping["FK19"]), "FK19\n—")
@@ -266,7 +270,8 @@ class HardwareGeometryTests(unittest.TestCase):
                 path.write_text(bitmap(keys))
             keys = k.hardware_positions(root)
             self.assertFalse(k.has_numeric_keypad(keys))
-            self.assertEqual([x[0] for x in k.function_row(keys)], ["FK01", "FK02"])
+            with patch.object(k, "native_special_editability", side_effect=frozenset):
+                self.assertEqual([x[0] for x in k.function_row(keys)], ["FK01", "FK02"])
             path = root / "event2/device/capabilities/key"
             path.parent.mkdir(parents=True)
             path.write_text(bitmap({71, 72, 73, 75, 76, 77, 79, 80, 81, 82}))
