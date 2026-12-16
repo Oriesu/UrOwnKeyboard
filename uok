@@ -397,6 +397,12 @@ def cmd_create_state_probe(args):
 
 
 def cmd_shortcuts(args):
+    from uok_backends import bindings as b
+    op = args.operation
+    if op == "catalog":
+        for name, (category, label, combo) in b.CATALOG.items():
+            print(f"{category} · {name} · {label} · {combo or 'borrador'}")
+        return
     if args.operation == "setup":
         result = gnome_wayland.setup_shortcuts()
         if not result.ok:
@@ -407,21 +413,46 @@ def cmd_shortcuts(args):
     if not profile:
         raise SystemExit("Configuration does not exist: " + args.profile)
     try:
-        data = profile_shortcuts.config(profile)
-        if args.operation == "show":
-            print(json.dumps(data, indent=2, ensure_ascii=False))
+        data = b.load(profile)
+        if op == "edit":
+            from uok_backends.shortcut_editor import open_editor
+            return open_editor(None, profile["id"])
+        if op == "show":
+            live, drafts = b.project(data)
+            print(json.dumps(data if drafts else live, indent=2, ensure_ascii=False))
+            if drafts:
+                print("Sin ejecución global: " + ", ".join(drafts), file=sys.stderr)
             return
-        if args.operation == "import":
-            data = json.loads(Path(args.file).read_text(encoding="utf-8"))
-        elif args.operation == "reference":
+        if op == "resolve":
+            print(b.describe(b.resolve(data, args.source)))
+            return
+        if op == "import":
+            data = b.parse_json(Path(args.file).read_text(encoding="utf-8"))
+        elif op == "reference":
             data["reference"] = args.reference
-        elif args.operation == "bind":
-            data = profile_shortcuts.bind(data, args.source, args.target, args.with_shift)
-        elif args.operation == "remove":
-            data = profile_shortcuts.remove(data, args.source, args.with_shift)
-        elif args.operation == "clear":
-            data = None
-        configured = profile_shortcuts.save(profile, data, PROFILES)
+        elif op in ("bind", "assign", "sequence", "macro"):
+            if op == "sequence" and "," not in args.source:
+                raise ValueError("Indica dos o más pulsaciones separadas por comas")
+            if op == "macro" and "," not in args.target:
+                raise ValueError("Indica dos o más pasos separados por comas")
+            b.assign(data, args.source, args.target, args.replace)
+            if op == "bind" and args.with_shift:
+                b.assign(data, "Shift+" + args.source, "Shift+" + args.target, args.replace)
+        elif op == "remove":
+            keys = [b.trigger(args.source)]
+            if args.with_shift:
+                keys.append(b.trigger("Shift+" + args.source))
+            if not any(k in data["rules"] for k in keys):
+                raise ValueError("No hay asignación manual")
+            for key in keys:
+                data["rules"].pop(key, None)
+        elif op == "clear":
+            data = b.decode({"version": 2, "reference": "original", "rules": {}})
+        _, drafts = b.project(data)
+        configured = b.save(profile, data, PROFILES)
+        if drafts:
+            print("Borradores sin ejecución global. Sigue vigente la referencia: " +
+                  " | ".join(drafts), file=sys.stderr)
     except (user_xkb.PublicationError, OSError, ValueError, KeyError) as exc:
         raise SystemExit(str(exc))
     print("Shortcuts saved for: " + profile["name"])
@@ -825,6 +856,9 @@ Command-specific help:
     p.set_defaults(func=cmd_create_state_probe)
     p = sub.add_parser("shortcuts", help="Manage shortcut settings of a normal UOK profile")
     operations = p.add_subparsers(dest="operation", required=True)
+    from uok_backends import bindings
+    bindings.register(operations)
+    p.set_defaults(func=cmd_shortcuts)
     setup = operations.add_parser("setup", help="Enable the GNOME shortcut backend (opt-in)")
     setup.set_defaults(func=cmd_shortcuts)
     for operation in ("show", "import", "reference", "bind", "remove", "clear"):
@@ -838,6 +872,7 @@ Command-specific help:
             command.add_argument("source", help="Physical combination, e.g. Ctrl+H (QWERTY position)")
             command.add_argument("--with-shift", action="store_true", help="Also include its Shift version")
         if operation == "bind":
+            command.add_argument("--replace", action="store_true")
             command.add_argument("target", help="Logical combination, e.g. Ctrl+Z")
         command.set_defaults(func=cmd_shortcuts)
     p = sub.add_parser("publish", help="Publish a profile into user XKB (experimental)")

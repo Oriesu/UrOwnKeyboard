@@ -82,7 +82,7 @@ def _local_path(profile, profiles_dir):
     return path
 
 
-def save(profile, data, profiles_dir):
+def save(profile, data, profiles_dir, *, drafts=None):
     """Update an ordinary local profile and its existing owned publication.
 
     Validate all groups first. If the published source is active, switch to
@@ -101,7 +101,16 @@ def save(profile, data, profiles_dir):
         updated.pop("shortcuts", None)
     else:
         updated["shortcuts"] = model.normalize(data)
+    if drafts is not None:
+        if drafts:
+            updated["shortcut_drafts"] = drafts
+        else:
+            updated.pop("shortcut_drafts", None)
     if updated == old:
+        return False
+
+    if updated.get("shortcuts") == old.get("shortcuts"):
+        user_xkb.atomic_write(path, (json.dumps(updated, indent=2, ensure_ascii=False) + "\n").encode())
         return False
 
     # Compile before any local or native changes, even for an unpublished profile.

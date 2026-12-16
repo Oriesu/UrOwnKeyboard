@@ -103,4 +103,4 @@ No se crea una distribución adicional ni se modifica el XKB original.
 Usa `uok shortcuts --help` y consulta la
 [referencia de comandos](docs/CLI.md#atajos-por-perfil-gnome-wayland-experimental)
 para configurar referencias, remapeos, importación y exportación.
-El editor visual todavía no utiliza este nuevo modelo.
+El botón «Atajos del perfil…» abre la misma configuración que `uok shortcuts edit ID`. Las secuencias y macros se pueden diseñar y simular localmente, sin ejecución global.

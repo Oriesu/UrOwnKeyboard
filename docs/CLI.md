@@ -171,3 +171,35 @@ No actualiza dependencias, servicios ni helpers del sistema. Si falla la
 instalación de archivos se intenta restaurar la copia instalada. El repositorio
 puede quedar actualizado y puedes repetir el comando. Reinicia la sesión
 si GNOME sigue usando una versión anterior.
+
+## Acciones, secuencias y macros
+
+En el editor, abre «Atajos del perfil…» y elige una configuración guardada.
+También puedes abrirla directamente con `uok shortcuts edit ID`. El teclado
+muestra posiciones físicas QWERTY. Selecciona la entrada, elige una acción
+o escribe una salida y aplica el cambio al borrador. Puedes preparar varias
+filas antes de guardar el perfil. «Nuevo» limpia los campos de edición.
+
+```bash
+uok shortcuts catalog
+uok shortcuts assign dvorak_esprog Ctrl+H undo
+uok shortcuts resolve dvorak_esprog Ctrl+H
+uok shortcuts sequence dvorak_esprog 'Ctrl+K, Ctrl+C' copy
+uok shortcuts macro dvorak_esprog Ctrl+J 'select-all, wait:150, copy'
+uok shortcuts remove dvorak_esprog 'Ctrl+K, Ctrl+C'
+```
+
+Los nombres de edición se normalizan a combinaciones convencionales.
+Por ejemplo, undo y Ctrl+Z coinciden. El comportamiento depende de la
+aplicación. Se permite compartir un destino. Para sustituir una entrada
+manual usa `--replace`. Los conflictos de prefijo entre entradas manuales
+se rechazan. Quitar una regla recupera la referencia automática.
+
+«Probar secuencia…» reconoce pulsaciones en el diálogo con 1,5 segundos
+entre pasos. Esc cierra la simulación. Se muestra la salida prevista sin
+enviar eventos. Las secuencias, macros, disabled, acciones del escritorio
+y remapeos no representables son borradores sin ejecución global. La
+referencia subyacente sigue en vigor. Un borrador que sustituye un remapeo
+publicado retira ese remapeo. El límite de grupos se comprueba al guardar.
+La exportación JSON y show incluyen borradores en formato v2 cuando existen.
+El editor admite versiones 1 y 2. El panel keyd heredado sigue siendo independiente.

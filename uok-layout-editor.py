@@ -991,6 +991,9 @@ class UokLayoutEditor(Gtk.Window):
         save_btn = Gtk.Button(label="Añadir configuración")
         save_btn.connect("clicked", self.on_save)
         header.pack_start(save_btn, False, False, 0)
+        shortcuts = Gtk.Button(label="Atajos del perfil…")
+        shortcuts.connect("clicked", self.edit_profile_shortcuts)
+        header.pack_start(shortcuts, False, False, 0)
         # Separador redimensionable teclado/atajos.
         right_paned = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
         right_paned.set_wide_handle(True)
@@ -1173,6 +1176,7 @@ class UokLayoutEditor(Gtk.Window):
         # Para perfiles UOK/importados no basta con leer el archivo crudo:
         # suele ser un wrapper con include "...", y puede contener pocas o
         # ninguna tecla redefinida. Compilamos primero el layout completo.
+        self.shortcut_profile_id = item.get("source_id") if is_uok_item else None
         if is_uok_item and include:
             text = xkb_dump_from_include(include)
         if not text and is_uok_item:
@@ -1851,6 +1855,10 @@ class UokLayoutEditor(Gtk.Window):
         if response == Gtk.ResponseType.OK and filename:
             Path(filename).write_text(content, encoding="utf-8")
             self.message("XKB exportado", filename)
+
+    def edit_profile_shortcuts(self, _button):
+        from uok_backends.shortcut_editor import open_editor
+        open_editor(self, getattr(self, "shortcut_profile_id", None))
 
     def on_save(self, _button):
         if not self.warn_if_no_changes():
