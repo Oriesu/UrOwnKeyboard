@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 from contextlib import contextmanager
 
-from . import ctrl_shortcuts
+from . import ctrl_shortcuts, physical_keys
 
 PROBE_ID = "uok_layers_probe"
 BASE_ID = "uok_layers_original"
@@ -25,9 +25,7 @@ MODS = ("Shift", "Lock", "Control", "Alt", "Super", "LevelThree")
 # XKB virtual modifiers have real encodings in standard evdev maps.
 REAL = {"Shift": "Shift", "Lock": "Lock", "Control": "Control",
         "Alt": "Mod1", "Super": "Mod4", "LevelThree": "Mod5"}
-PHYSICAL = {"TLDE", "BKSL", "LSGT"} | {
-    f"{row}{i:02d}" for row, count in (("AE", 12), ("AD", 12), ("AC", 11), ("AB", 10))
-    for i in range(1, count + 1)}
+PHYSICAL = physical_keys.ISO_POSITIONS  # legacy isolated experiment only
 KEY_RE = ctrl_shortcuts.KEY_RE
 SYMBOL_RE = ctrl_shortcuts.SYMBOL_RE
 STATES = tuple(itertools.product((False, True), repeat=len(MODS)))
@@ -88,6 +86,9 @@ class Keymap:
             "xkb_context_unref": ([C.c_void_p], None),
             "xkb_keymap_new_from_string": ([C.c_void_p, C.c_char_p, C.c_int, C.c_int], C.c_void_p),
             "xkb_keymap_unref": ([C.c_void_p], None),
+            "xkb_keymap_min_keycode": ([C.c_void_p], C.c_uint),
+            "xkb_keymap_max_keycode": ([C.c_void_p], C.c_uint),
+            "xkb_keymap_key_get_name": ([C.c_void_p, C.c_uint], C.c_char_p),
             "xkb_keymap_key_by_name": ([C.c_void_p, C.c_char_p], C.c_uint),
             "xkb_keymap_mod_get_index": ([C.c_void_p, C.c_char_p], C.c_uint),
             "xkb_state_new": ([C.c_void_p], C.c_void_p),
@@ -116,6 +117,13 @@ class Keymap:
     def __exit__(self, *_):
         self.lib.xkb_keymap_unref(self.map)
         self.lib.xkb_context_unref(self.ctx)
+
+    def keycodes(self):
+        lib = self.lib
+        first = lib.xkb_keymap_min_keycode(self.map)
+        last = lib.xkb_keymap_max_keycode(self.map)
+        return {code: name.decode() for code in range(first, last + 1)
+                if (name := lib.xkb_keymap_key_get_name(self.map, code))}
 
     def canonical(self, symbol):
         value = self.lib.xkb_keysym_from_name(symbol.encode(), 0)

@@ -120,9 +120,10 @@ uok activate dvorak_esprog
 
 - Las **teclas físicas** de entrada corresponden a la posición convencional
   QWERTY (por ejemplo, H es la sexta letra de la fila central); la salida es
-  una tecla lógica. Se admiten las 48 posiciones alfanuméricas ISO, incluidas
-  cifras y puntuación. Usa 1–0 para la fila numérica, o identificadores XKB
-  como AE01, AC10, BKSL y LSGT. Para destinos de puntuación usa nombres XKB
+  una tecla lógica. Las posiciones alfanuméricas se descubren en los códigos
+  XKB instalados: normalmente 48 posiciones ISO más AE13 y AB11 (JIS).
+  Usa 1–0 para la fila numérica, o identificadores XKB
+  como AE01, AC10, BKSL, LSGT, AE13 y AB11. Para destinos de puntuación usa nombres XKB
   como minus, underscore, comma, plus o period.
 - `--with-shift` añade o quita ambas combinaciones de una sola vez.
 - Referencias: `original`, `qwerty`, `qwertz`, `azerty` y distribuciones instaladas del catálogo XKB. Consulta `uok shortcuts references`.
@@ -150,7 +151,7 @@ fuentes. Los cambios incompatibles se rechazan antes de escribir los
 archivos. Si GNOME no confirma una publicación actualizada, UOK informa
 que se ha guardado, pero que la sesión necesita reiniciarse.
 
-Limitaciones actuales: remapeos de las 48 posiciones físicas a letras,
+Limitaciones actuales: remapeos de posiciones alfanuméricas XKB a letras,
 cifras o signos imprimibles, con los mismos modificadores Ctrl/Alt/Super
 y Shift opcional. En un remapeo manual, las letras conservan su pareja de
 mayúsculas/minúsculas; un destino no alfabético identifica un símbolo
@@ -186,7 +187,17 @@ Sobre una fuente del sistema, «Crear copia UOK» guarda una configuración
 nueva con el nombre indicado arriba. La distribución del sistema queda intacta.
 La CLI admite también `uok import --name N --xkb archivo --shortcuts atajos.json`.
 También puedes abrirla directamente con `uok shortcuts edit ID`. El teclado
-muestra las 48 posiciones físicas ISO, con etiquetas QWERTY orientativas.
+muestra posiciones del mapa XKB, con etiquetas QWERTY orientativas.
+El editor principal y el panel integrado comparten su modelo y actualizan
+las filas al cambiar de distribución. Las posiciones adicionales con símbolos
+definidos (por ejemplo AE13 y AB11 de JIS) aparecen en sus filas; también
+puedes añadir una posición pulsando la tecla física. Un mapa XKB enumera
+posiciones posibles, no demuestra qué teclas existen en el dispositivo.
+La captura lee el mapa activo de X11 en sesiones X11; en Wayland resuelve
+los códigos evdev de XKB sin consultar XWayland. Si no puede identificar
+el código físico, no lo deduce del carácter escrito. Todavía no se detecta
+la geometría exacta del dispositivo ni se admiten remapeos generales del
+teclado numérico, funciones o multimedia.
 Selecciona la entrada, elige una acción
 o escribe una salida y aplica el cambio al borrador. Puedes preparar varias
 filas antes de guardar el perfil. En «Opciones» puedes importar, exportar o simular.
@@ -226,7 +237,7 @@ Las variantes disponibles dependen del catálogo XKB del equipo.
 «Sin asignar» indica que UOK no conoce ninguna combinación para la acción.
 «Desvincular» retira sus reglas manuales y deja actuar a la referencia.
 «Bloquear» es una prueba local y no impide que una aplicación reciba el atajo.
-Las acciones de escritorio sin soporte global solo se pueden simular.
+Las acciones marcadas «Solo simulación local» no se ejecutan fuera del editor.
 Cuando los remapeos con una referencia XKB externa superan los dos grupos
 auxiliares, UOK da prioridad a Ctrl para que las aplicaciones que consultan
 la letra sin modificadores reciban el destino del atajo. El resto de los

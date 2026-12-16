@@ -68,10 +68,12 @@ class BindingTests(unittest.TestCase):
     def test_full_physical_rows_and_capture(self):
         service = b.service
         labels = [key for row in service.ROWS for key in row]
-        self.assertEqual(len(labels), 48)
-        self.assertEqual(len(set(labels)), 48)
-        self.assertEqual(set(service.PHYSICAL.values()), b.manual_shortcuts.xkb.PHYSICAL)
-        self.assertEqual(set(service.HARDWARE.values()), set(labels))
+        from uok_backends import physical_keys
+        self.assertEqual(len(labels), len(set(labels)))
+        self.assertTrue(physical_keys.ISO_POSITIONS <= set(service.PHYSICAL.values()))
+        self.assertEqual(set(service.PHYSICAL.values()), physical_keys.supported_positions())
+        if physical_keys.evdev_keycodes():
+            self.assertEqual(set(service.HARDWARE.values()), set(labels))
         for code, label in ((10, "1"), (20, "AE11"), (34, "AD11"),
                             (47, "AC10"), (49, "TLDE"), (51, "BKSL"),
                             (59, "AB08"), (94, "LSGT")):

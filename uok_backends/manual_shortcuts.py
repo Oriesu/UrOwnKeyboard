@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import shortcut_model as model, shortcut_layers as xkb
+from . import shortcut_model as model, shortcut_layers as xkb, physical_keys
 
 SID = "uok_state_probe"
 NATIVE = {"qwerty": ("us", "altgr-intl"), "qwertz": ("de", ""), "azerty": ("fr", "")}
@@ -97,7 +97,7 @@ def plan(data):
         mods = trigger["modifiers"]
         if (action["type"] != "remap" or action["modifiers"] != mods
                 or not PRIMARY.intersection(mods) or "altgr" in mods
-                or trigger["key"] not in xkb.PHYSICAL):
+                or trigger["key"] not in physical_keys.supported_positions()):
             raise ValueError("State backend currently supports printable remaps with unchanged Ctrl/Alt/Super modifiers, optional Shift, and no AltGr")
         # A group exposes the target symbol at its ordinary and Shift levels.
         bindings.setdefault(tuple(mods), {})[trigger["key"]] = target_key(action["key"])

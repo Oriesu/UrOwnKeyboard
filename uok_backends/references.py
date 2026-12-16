@@ -52,9 +52,10 @@ def _source(ref):
 @lru_cache(maxsize=256)
 def samples(ref, state):
     """Sample actual XKB symbols and consumed modifiers, including Caps Lock."""
-    from .shortcut_layers import Keymap, PHYSICAL
+    from .shortcut_layers import Keymap
+    from .physical_keys import supported_positions
     with Keymap(_source(ref).encode()) as km:
-        return {key: km.sample(key, state) for key in PHYSICAL}
+        return {key: km.sample(key, state) for key in supported_positions()}
 
 
 @lru_cache(maxsize=32)

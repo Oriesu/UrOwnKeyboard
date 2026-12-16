@@ -23,7 +23,7 @@ from gi.repository import Gtk, Gdk
 from uok_xkb_symbols import keysym_to_text, text_to_keysym, validate_keysym_text, SPECIAL_KEYSYMS
 from uok_xkb_sources import load_xkb_sources, source_id_to_include, layout_label
 from uok_backends.session import desktop_text, is_gnome_wayland
-from uok_backends import profile_store, profile_inventory, user_xkb, shortcut_editor
+from uok_backends import profile_store, profile_inventory, user_xkb, shortcut_editor, physical_keys
 from uok_xkb_sources import include_to_source_id
 
 HOME = Path.home()
@@ -87,16 +87,29 @@ def uok_editor_merge_mate_gsettings_layouts(source_items):
 
 LEVEL_NAMES = ["Normal","Shift","AltGr","AltGr + Shift"]
 
-LAYOUT_ROWS = [[("ESC","Esc",1.0),("TLDE","º",1.0),("AE01","1",1.0),("AE02","2",1.0),("AE03","3",1.0),("AE04","4",1.0),("AE05","5",1.0),("AE06","6",1.0),
-        ("AE07","7",1.0),("AE08","8",1.0),("AE09","9",1.0),("AE10","0",1.0),("AE11","'",1.0),("AE12","¡",1.0),("BKSP","⌫",1.6)],
-    [("TAB","Tab",1.4),("AD01","Q",1.0),("AD02","W",1.0),("AD03","E",1.0),("AD04","R",1.0),("AD05","T",1.0),("AD06","Y",1.0),("AD07","U",1.0),
-        ("AD08","I",1.0),("AD09","O",1.0),("AD10","P",1.0),("AD11","`",1.0),("AD12","+",1.0),("RTRN","Enter",1.5)],
-    [("CAPS","Caps",1.7),("AC01","A",1.0),("AC02","S",1.0),("AC03","D",1.0),("AC04","F",1.0),("AC05","G",1.0),("AC06","H",1.0),("AC07","J",1.0),
-        ("AC08","K",1.0),("AC09","L",1.0),("AC10","Ñ",1.0),("AC11","´",1.0),("BKSL", "Ç",1.0)],
-    [("LFSH","Shift",1.25),("LSGT","<",1.0),("AB01","Z",1.0),("AB02","X",1.0),("AB03","C",1.0),("AB04","V",1.0),("AB05","B",1.0),("AB06","N",1.0),
-        ("AB07","M",1.0),("AB08",",",1.0),("AB09",".",1.0),("AB10","-",1.0),("RTSH", "Shift", 1.8)],
-    [("LCTL","Ctrl",1.25),("LWIN","Super",1.25),("LALT","Alt",1.25),("SPCE","Space",5.5),("RALT","AltGr",1.25),("RWIN","Super",1.25),("MENU","Menu",1.25),
-        ("RCTL", "Ctrl", 1.25),],]
+# Geometry decoration is presentation only. Row membership comes from the
+# shared XKB position model, not separate lists of letter positions.
+_ROW_FRAMES = (
+    ((("ESC", "Esc", 1.0),), (("BKSP", "⌫", 1.6),)),
+    ((("TAB", "Tab", 1.4),), (("RTRN", "Enter", 1.5),)),
+    ((("CAPS", "Caps", 1.7),), ()),
+    ((("LFSH", "Shift", 1.25),), (("RTSH", "Shift", 1.8),)),
+)
+_BOTTOM_ROW = (("LCTL", "Ctrl", 1.25), ("LWIN", "Super", 1.25),
+               ("LALT", "Alt", 1.25), ("SPCE", "Space", 5.5),
+               ("RALT", "AltGr", 1.25), ("RWIN", "Super", 1.25),
+               ("MENU", "Menu", 1.25), ("RCTL", "Ctrl", 1.25))
+_EDITOR_LABELS = {"TLDE": "º", "AE11": "'", "AE12": "¡", "AD11": "`",
+                  "AD12": "+", "AC10": "Ñ", "AC11": "´", "BKSL": "Ç",
+                  "LSGT": "<", "AB10": "-"}
+
+
+def layout_rows(positions):
+    return [before + tuple((key, _EDITOR_LABELS.get(key, physical_keys.display(key)), 1.0)
+                           for key in row) + after
+            for row, (before, after) in zip(physical_keys.rows(positions), _ROW_FRAMES)] + [_BOTTOM_ROW]
+
+
 KEYD_SOURCE_MODIFIERS = [("Ctrl","control","C"),("Alt","alt","A"),("Shift","shift","S"),("Super","meta","M"),("AltGr","altgr","G")]
 
 KEYD_MODIFIER_KEYCODES = {"LCTL","RCTL","LALT","RALT","LFSH","RTSH","LWIN","RWIN"}
@@ -178,7 +191,6 @@ def keyd_escape_comment_text(text):
 
 KEY_BLOCK_RE = re.compile(r"key\s+<([^>]+)>\s*\{(.*?)\};", re.S)
 KEY_SYMBOLS_RE = re.compile(r"\[([^\]]*)\]", re.S)
-KEYCODE_RE = re.compile(r"<([^>]+)>\s*=\s*(\d+)\s*;")
 
 def run(cmd):
     try:
@@ -418,7 +430,7 @@ def parse_key_symbols(text):
     return out
 
 def parse_keycodes(text):
-    return {int(num): code for code, num in KEYCODE_RE.findall(text or "")}
+    return physical_keys.parse_keycodes(text)
 
 def detected_function_key_row(base_symbols=None, keycode_to_name=None):
     found = set()
@@ -942,7 +954,11 @@ class UokLayoutEditor(Gtk.Window):
         self.connect("destroy", Gtk.main_quit)
         text = current_symbols_text()
         self.base_symbols = parse_key_symbols(text)
-        self.keycode_to_name = parse_keycodes(text)
+        self.layout_keycodes = parse_keycodes(text)
+        self.keycode_to_name = physical_keys.session_keycodes()
+        self.captured_positions = set()
+        self.positions = physical_keys.layout_positions(self.layout_keycodes, self.base_symbols)
+        self.layout_rows = layout_rows(self.positions)
         self.include_name = xkb_include_from_current()
         self.changes = {}
         self.buttons = {}
@@ -950,7 +966,7 @@ class UokLayoutEditor(Gtk.Window):
         self.keyd_block_all_shortcuts = False
         self.keyd_rows = []
         self.extra_keys = []
-        self.function_key_row = detected_function_key_row(self.base_symbols,self.keycode_to_name)
+        self.function_key_row = detected_function_key_row(self.base_symbols,self.layout_keycodes)
         # Separador redimensionable izquierda/derecha.
         root_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
         root_paned.set_wide_handle(True)
@@ -1220,11 +1236,17 @@ class UokLayoutEditor(Gtk.Window):
         if not self.can_leave_shortcuts():
             return False
         self.shortcut_profile_id = profile_id
-        self.show_shortcuts(profile_id, item.get("label") or include)
         self.base_symbols = parsed
+        self.layout_keycodes = parse_keycodes(text)
+        self.keycode_to_name = physical_keys.session_keycodes()
+        self.positions = (physical_keys.layout_positions(self.layout_keycodes, self.base_symbols)
+                          | self.captured_positions)
+        self.layout_rows = layout_rows(self.positions)
+        self.function_key_row = detected_function_key_row(self.base_symbols, self.layout_keycodes)
         self.include_name = include
         self.changes.clear()
         self.buttons.clear()
+        self.show_shortcuts(profile_id, item.get("label") or include)
         self.base_label.set_text(f"Base: {self.include_name}")
         self.draw_keyboard()
         return True
@@ -1253,9 +1275,9 @@ class UokLayoutEditor(Gtk.Window):
         return keys_width + spacing_width
 
     def max_main_keyboard_width(self):
-        if not LAYOUT_ROWS:
+        if not self.layout_rows:
             return 0
-        return max(self.row_pixel_width(row) for row in LAYOUT_ROWS)
+        return max(self.row_pixel_width(row) for row in self.layout_rows)
 
     def wrap_key_items(self, items, max_width):
         rows = []
@@ -1374,7 +1396,7 @@ class UokLayoutEditor(Gtk.Window):
             label = self.button_label(code, fallback) if hasattr(self, "base_symbols") else fallback
             label = label.replace("\n", " ").strip() or fallback or code
             items.append((label, key_name, code))
-        for row in LAYOUT_ROWS:
+        for row in self.layout_rows:
             for code, fallback, _width in row:
                 add(code, fallback)
         for code, fallback, _width in self.function_key_row:
@@ -1750,7 +1772,7 @@ class UokLayoutEditor(Gtk.Window):
     def draw_keyboard(self):
         for child in list(self.keyboard_box.get_children()):
             self.keyboard_box.remove(child)
-        for row in LAYOUT_ROWS:
+        for row in self.layout_rows:
             h = self.make_row_box()
             self.keyboard_box.pack_start(h, False, False, 0)
             for code, fallback, width in row:
@@ -1765,7 +1787,7 @@ class UokLayoutEditor(Gtk.Window):
         if additional_items:
             sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
             self.keyboard_box.pack_start(sep, False, False, 4)
-            label = Gtk.Label(label="Teclas adicionales")
+            label = Gtk.Label(label="Teclas adicionales del mapa XKB")
             label.set_xalign(0)
             label.get_style_context().add_class("uok-additional-title")
             self.keyboard_box.pack_start(label, False, False, 0)
@@ -1830,15 +1852,30 @@ class UokLayoutEditor(Gtk.Window):
             dialog.destroy()
 
     def on_add_physical_key(self, _button):
+        self.keycode_to_name = physical_keys.session_keycodes()
+        if not self.keycode_to_name:
+            self.message("No se pudo leer el mapa de teclas de la sesión",
+                         "No se inferirá una posición física a partir del carácter escrito.",
+                         Gtk.MessageType.WARNING)
+            return
         dialog = CaptureKeyDialog(self, self.keycode_to_name)
         response = dialog.run()
         code = dialog.detected
         dialog.destroy()
         if response == Gtk.ResponseType.OK and code:
-            known = {c for row in LAYOUT_ROWS for c, _, _ in row}
+            if physical_keys.is_alphanumeric(code):
+                self.captured_positions.add(code)
+            known = {c for row in self.layout_rows for c, _, _ in row}
             known.update(c for c, _, _ in self.function_key_row)
             if code not in known and code not in self.extra_keys:
-                self.extra_keys.append(code)
+                if physical_keys.is_alphanumeric(code):
+                    self.positions = self.positions | {code}
+                    self.layout_rows = layout_rows(self.positions)
+                    if self.shortcut_panel:
+                        self.shortcut_panel.set_positions(self.positions)
+                else:
+                    self.extra_keys.append(code)
+                self.buttons.clear()
                 self.draw_keyboard()
             elif code in self.buttons:
                 self.refresh_button(code)
@@ -1896,7 +1933,8 @@ class UokLayoutEditor(Gtk.Window):
         self.keyd_block_all_shortcuts = False
         profile = next((p for p in profile_store.load_profiles() if p["id"] == profile_id), None)
         try:
-            panel = shortcut_editor.ShortcutPanel(self, profile, name, lambda: self.on_save(None))
+            panel = shortcut_editor.ShortcutPanel(self, profile, name, lambda: self.on_save(None),
+                                                  positions=self.positions)
             self.shortcut_panel = panel
             if not is_gnome_wayland():
                 panel.notebook.append_page(self.build_keyd_editor(), Gtk.Label(label="keyd · X11"))

@@ -2,32 +2,17 @@
 import json
 from pathlib import Path
 
-from . import gnome_wayland as bridge, manual_shortcuts, profile_removal, shortcut_model as model, user_xkb
+from . import gnome_wayland as bridge, manual_shortcuts, profile_removal, shortcut_model as model, user_xkb, physical_keys
 from . import system_xkb_install as system
 from .session import is_gnome_wayland
 
-# CLI labels refer to the conventional QWERTY physical positions, independent
-# of the currently typed character. The visual editor can use these same IDs.
-# Stable letter/digit aliases, plus XKB IDs for punctuation and ISO keys.
-ROWS = (
-    ("TLDE", *"1234567890", "AE11", "AE12"),
-    (*"QWERTYUIOP", "AD11", "AD12"),
-    (*"ASDFGHJKL", "AC10", "AC11", "BKSL"),
-    ("LSGT", *"ZXCVBNM", "AB08", "AB09", "AB10"),
-)
-PHYSICAL = {label: f"{row}{i:02}" for row, labels in (
-    ("AE", "1234567890"), ("AD", "QWERTYUIOP"),
-    ("AC", "ASDFGHJKL"), ("AB", "ZXCVBNM"))
-    for i, label in enumerate(labels, 1)}
-PHYSICAL.update({key: key for key in manual_shortcuts.xkb.PHYSICAL - set(PHYSICAL.values())})
-DISPLAY = dict(zip(("TLDE", "AE11", "AE12", "AD11", "AD12", "AC10", "AC11",
-                    "BKSL", "LSGT", "AB08", "AB09", "AB10"),
-                   ("`", "-", "=", "[", "]", ";", "'", "\\", "ISO", ",", ".", "/")))
-# GDK hardware_keycode uses the evdev XKB keycodes on X11 and Wayland.
-HARDWARE = {code: label for start, labels in (
-    (10, ROWS[0][1:]), (24, ROWS[1]), (38, ROWS[2][:-1]),
-    (52, ROWS[3][1:])) for code, label in enumerate(labels, start)}
-HARDWARE.update({49: "TLDE", 51: "BKSL", 94: "LSGT"})
+# Compatibility exports: all derive from the shared installed XKB model.
+PHYSICAL = physical_keys.aliases()
+ROWS = tuple(tuple(physical_keys.label(name) for name in row)
+             for row in physical_keys.rows(physical_keys.supported_positions()))
+DISPLAY = physical_keys.DISPLAY
+HARDWARE = {code: physical_keys.label(name) for code, name in physical_keys.evdev_keycodes().items()
+            if name in physical_keys.supported_positions()}
 
 
 def ordinary(profile):
@@ -50,7 +35,7 @@ def combination(value, physical=False):
     key = parts[-1]
     if physical:
         key = PHYSICAL.get(key.upper(), key.upper())
-        if key not in manual_shortcuts.xkb.PHYSICAL:
+        if key not in physical_keys.supported_positions():
             raise ValueError("Unknown physical key: " + parts[-1])
     else:
         key = manual_shortcuts.target_key(key)

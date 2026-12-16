@@ -5,7 +5,7 @@ from pathlib import Path
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk
-from . import bindings as b, profile_store, user_xkb
+from . import bindings as b, profile_store, user_xkb, physical_keys
 
 
 def button(label, fn):
@@ -45,7 +45,7 @@ def message(parent, text, ask=False, accept="Restablecer"):
 
 class ShortcutPanel(Gtk.Box):
     """One working copy per selected layout. Persist only on explicit save."""
-    def __init__(self, parent, profile=None, name="", create=None):
+    def __init__(self, parent, profile=None, name="", create=None, positions=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=8)
         self.window = parent
         self.profile = profile
@@ -100,17 +100,14 @@ class ShortcutPanel(Gtk.Box):
         self.mods = [Gtk.ToggleButton(label=name) for name in ("Ctrl", "Alt", "Super", "Shift")]
         self.mods[0].set_active(True)
         keyboard.add(row(*self.mods))
+        self.key_grid = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        keyboard.add(self.key_grid)
         self.keys = {}
-        for letters in b.service.ROWS:
-            line = Gtk.Box(spacing=4, homogeneous=True)
-            for letter in letters:
-                key = button(letter, lambda k=letter: self.choose(self.physical(k)))
-                self.keys[letter] = key
-                line.add(key)
-            keyboard.add(line)
+        self.set_positions(physical_keys.supported_positions() if positions is None else positions,
+                           refresh=False)
         for mod in self.mods:
             mod.connect("toggled", self.refresh)
-        keyboard.add(Gtk.Label(label="Posición física arriba · salida prevista debajo · * personalizada"))
+        keyboard.add(Gtk.Label(label="Posiciones del mapa XKB (no hardware detectado) · salida prevista debajo · * personalizada"))
         scroll.add(keyboard)
         self.notebook.append_page(scroll, Gtk.Label(label="Teclado físico"))
         tools = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=8)
@@ -122,6 +119,25 @@ class ShortcutPanel(Gtk.Box):
         self.status = Gtk.Label(xalign=0, ellipsize=3)
         self.pack_start(self.status, False, False, 0)
         self.refresh()
+
+    def set_positions(self, positions, refresh=True):
+        self.positions = frozenset(positions) & physical_keys.supported_positions()
+        for child in self.key_grid.get_children():
+            child.destroy()
+        self.keys.clear()
+        for names in physical_keys.rows(self.positions):
+            if not names:
+                continue
+            line = Gtk.Box(spacing=4, homogeneous=True)
+            for name in names:
+                alias = physical_keys.label(name)
+                key = button(alias, lambda k=alias: self.choose(self.physical(k)))
+                self.keys[alias] = key
+                line.add(key)
+            self.key_grid.add(line)
+        self.key_grid.show_all()
+        if refresh:
+            self.refresh()
 
     @property
     def dirty(self):
@@ -201,7 +217,7 @@ class ShortcutPanel(Gtk.Box):
         current = self.data["rules"].get(key, "")
         choices = [""] + list(b.CATALOG)
         picker = combo(["Enviar combinación o macro"] + [
-            label + ("  ·  " + target if target else "  ·  Sin soporte global")
+            label + ("  ·  " + target if target else "  ·  Solo simulación local")
             for _, label, target in b.CATALOG.values()])
         self.target.set_text("" if current == "disabled" else current)
         area.add(Gtk.Label(label="Al pulsar", xalign=0))
@@ -298,7 +314,7 @@ class ShortcutPanel(Gtk.Box):
                                    for key in b.sources(self.data, name)).replace("(auto)", "(automático)")
             detail = shortcuts or "Sin asignar"
             if not combo_key:
-                detail += " · Sin soporte global"
+                detail += " · Solo simulación local"
             if self.search.get_text().casefold() in (category + " " + label + " " + detail).casefold():
                 line = self.item(label, detail, lambda n=name: self.edit_rule(action=n))
                 manual = [k for k, v in self.data["rules"].items() if v == (combo_key or name)]
@@ -378,6 +394,7 @@ class ShortcutPanel(Gtk.Box):
         dialog.set_default_size(440, 100)
         dialog.add_button("Cancelar", Gtk.ResponseType.CANCEL)
         preview = b.Preview(self.data)
+        keycodes = physical_keys.session_keycodes() if not output else {}
         if test:
             result = Gtk.Label(label="Simulación local · 1,5 s entre pasos · Esc para salir", margin=16)
             dialog.get_content_area().add(result)
@@ -389,7 +406,11 @@ class ShortcutPanel(Gtk.Box):
                 return True
             key = Gdk.keyval_name(event.keyval) or ""
             if not output:
-                key = b.service.HARDWARE.get(event.hardware_keycode, key)
+                try:
+                    key = physical_keys.captured_label(event.hardware_keycode, keycodes)
+                except ValueError as exc:
+                    dialog.set_title(str(exc))
+                    return True
             mask = Gdk.ModifierType
             mods = [name for name, bit in (("Ctrl",mask.CONTROL_MASK), ("Alt",mask.MOD1_MASK),
                     ("Super",mask.SUPER_MASK | mask.MOD4_MASK), ("Shift",mask.SHIFT_MASK),
