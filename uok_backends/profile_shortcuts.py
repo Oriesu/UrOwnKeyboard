@@ -35,7 +35,7 @@ def combination(value, physical=False):
     key = parts[-1]
     if physical:
         key = PHYSICAL.get(key.upper(), key.upper())
-        if key not in physical_keys.supported_positions():
+        if key not in (physical_keys.supported_positions() | manual_shortcuts.KEYPAD_TRIGGERS):
             raise ValueError("Unknown physical key: " + parts[-1])
     else:
         key = manual_shortcuts.target_key(key)

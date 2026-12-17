@@ -445,6 +445,8 @@ def _publish_shared(root, profile, entries, previous_xml, data, previous, label,
                 _restore(target, new)
                 changed.append((target, old))
         validate_live(sid)
+        if not types:
+            _validate_live_keypad(profile, sid, data)
         if types:
             try:
                 symbols = data.decode()
@@ -457,6 +459,20 @@ def _publish_shared(root, profile, entries, previous_xml, data, previous, label,
             _restore(target, old)
         raise
     return sid
+
+
+def _validate_live_keypad(profile, sid, data):
+    shortcuts = profile.get("shortcuts")
+    if not shortcuts or not any(
+            entry["trigger"]["key"] in manual_shortcuts.KEYPAD_TRIGGERS
+            for entry in shortcuts["bindings"]):
+        return
+    try:
+        symbols = data.decode("utf-8")
+        manual_shortcuts.verify_map(symbols, shortcuts,
+            manual_shortcuts.read_publication_plan(symbols), sid=sid, live=True)
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        raise PublicationError(f"No se pudo validar el teclado numérico publicado: {exc}") from exc
 
 
 def publish(profile):
@@ -489,6 +505,7 @@ def publish(profile):
         new_xml = registry_bytes(entries)
         if previous == data and previous_xml == new_xml:
             validate_live(sid)
+            _validate_live_keypad(profile, sid, data)
             return sid
         # Both files are individually atomic. On ordinary failure restore the pair.
         # After a process crash any mismatch is refused instead of guessed.
@@ -498,6 +515,7 @@ def publish(profile):
             atomic_write(registry, new_xml)
             xml_written = True
             validate_live(sid)
+            _validate_live_keypad(profile, sid, data)
         except Exception:
             try:
                 if xml_written:

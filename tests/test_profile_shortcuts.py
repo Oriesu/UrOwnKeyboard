@@ -92,6 +92,15 @@ class ProfileShortcutTests(unittest.TestCase):
             user_xkb.publish(shared)
         self.assertEqual(rules.read_text(), "foreign")
 
+    def test_keypad_live_failure_restores_previous_publication(self):
+        keypad = dict(self.profile, shortcuts=service.bind(REFERENCE, "Ctrl+KP7", "Ctrl+Z", True))
+        sid = user_xkb.publish(self.profile)
+        with patch.object(manual, "verify_map", side_effect=[None, ValueError("live")]):
+            with self.assertRaisesRegex(user_xkb.PublicationError, "teclado numérico publicado"):
+                user_xkb.publish(keypad)
+        self.assertEqual(user_xkb.published_source_id(self.profile), sid)
+        self.assertEqual((self.root_xkb / "symbols" / sid).read_text(), ORIGINAL)
+
     def test_shared_tampering_blocks_removal(self):
         shared = dict(self.profile, shortcuts=service.bind(CONFIG, "Alt+V", "Alt+B"))
         sid = user_xkb.publish(shared)

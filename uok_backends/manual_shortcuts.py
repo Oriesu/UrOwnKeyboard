@@ -17,6 +17,9 @@ from . import shortcut_model as model, shortcut_layers as xkb, physical_keys
 SID = "uok_state_probe"
 NATIVE = {"qwerty": ("us", "altgr-intl"), "qwertz": ("de", ""), "azerty": ("fr", "")}
 PRIMARY = {"ctrl", "alt", "super"}
+# Num Lock must remain a lock trigger. The remaining keypad positions can
+# be assigned in dedicated groups without changing the existing lock state.
+KEYPAD_TRIGGERS = physical_keys.KEYPAD_CODES - {"NMLK"}
 
 
 @lru_cache(maxsize=1)
@@ -97,7 +100,7 @@ def plan(data):
         mods = trigger["modifiers"]
         if (action["type"] != "remap" or action["modifiers"] != mods
                 or not PRIMARY.intersection(mods) or "altgr" in mods
-                or trigger["key"] not in physical_keys.supported_positions()):
+                or trigger["key"] not in (physical_keys.supported_positions() | KEYPAD_TRIGGERS)):
             raise ValueError("State backend currently supports printable remaps with unchanged Ctrl/Alt/Super modifiers, optional Shift, and no AltGr")
         # A group exposes the target symbol at its ordinary and Shift levels.
         bindings.setdefault(tuple(mods), {})[trigger["key"]] = target_key(action["key"])
@@ -137,6 +140,8 @@ def plan(data):
                 row = bindings.get(tuple(mods))
                 dedicated = row == preferred if preferred else bool(row)
                 state_map[key] = 2 if dedicated else 1
+    if any(key in KEYPAD_TRIGGERS for key in shared_keys(groups)):
+        raise ValueError("Los atajos del teclado numérico requieren un grupo dedicado para conservar NumLock.")
     return config, groups, state_map
 
 
@@ -281,7 +286,8 @@ def build(original, data, verify=True, *, sid=SID, variant_prefix="uok_shortcuts
                      f'    include "{include}"']
             if isolated:
                 lines.extend("    " + declaration for declaration in isolated[0][index].values())
-            for key, letter in (() if isolated else overrides):
+            for key, letter in ([(k, v) for k, v in overrides if k in KEYPAD_TRIGGERS]
+                                if isolated else overrides):
                 if letter is None:
                     lines.append("    " + declarations[key])
                     continue
@@ -334,6 +340,7 @@ def verify_map(symbols, config, manifest, *, sid=SID, live=False):
                 verify_shared(km, config, manifest)
             if config["reference"] != "original":
                 verify_reference(km, config, manifest)
+            verify_keypad(km, config, manifest)
             for entry in config["bindings"]:
                 trigger = entry["trigger"]
                 mods = trigger["modifiers"]
@@ -379,10 +386,10 @@ def verify_original(km, original):
 def verify_shared(km, config, manifest):
     expected = {(model.state_key(e["trigger"]["modifiers"]), e["trigger"]["key"]):
                 target_key(e["action"]["key"]) for e in config["bindings"]}
-    keys = {k for _, k in expected}
+    keys = {k for _, k in expected} - KEYPAD_TRIGGERS
     preferred = "ctrl" if any(mask == "ctrl" for mask, _ in expected) else "ctrl+shift"
     for (mask, key), letter in expected.items():
-        if mask == preferred:
+        if mask == preferred and key not in KEYPAD_TRIGGERS:
             group = manifest["states"][mask]
             for shift in (False, True):
                 plain = (shift, False, False, False, False, False)
@@ -408,6 +415,42 @@ def verify_shared(km, config, manifest):
                     f"Referencia {config['reference']}, {mask}{lock_note}, tecla {key}: "
                     f"el grupo compartido altera el símbolo o los modificadores "
                     f"(esperado {sample}, obtenido {actual}). La publicación no es segura.")
+
+
+def verify_keypad(km, config, manifest):
+    """Check remapped keypad keys in every state, with NumLock on and off.
+
+    Require dedicated groups and reject accidental remaps on any other
+    layer. Never change the physical NumLock key or group zero.
+    """
+    expected = {(model.state_key(e["trigger"]["modifiers"]), e["trigger"]["key"]):
+                e["action"]["key"] for e in config["bindings"]
+                if e["trigger"]["key"] in KEYPAD_TRIGGERS}
+    keys = {key for _, key in expected}
+    if not keys:
+        return
+    for (mask, key), target in expected.items():
+        if mask in ("ctrl", "ctrl+shift"):
+            group = manifest["states"][mask]
+            for shift in (False, True):
+                for num in (False, True):
+                    plain = (shift, False, False, False, False, False)
+                    if km.sample(key, plain, group, numlock=num)[0] != target_symbol(target, shift):
+                        raise ValueError(f"{mask} {key}: el atajo pierde su símbolo al retirar Ctrl")
+    for state in xkb.STATES:
+        shift, lock, ctrl, alt, super_, altgr = state
+        mask = model.state_key([m for m, on in zip(
+            model.MODIFIERS, (ctrl, alt, super_, shift, altgr)) if on])
+        group = manifest["states"][mask]
+        for key in keys:
+            for num in (False, True):
+                target = expected.get((mask, key))
+                wanted = (target_sample(target, state) if target is not None
+                          else km.sample(key, state, 0, numlock=num))
+                actual = km.sample(key, state, group, numlock=num)
+                if actual != wanted:
+                    raise ValueError(f"{key}, {mask or 'normal'}, Caps Lock={lock}, NumLock={num}: "
+                                     f"esperado {wanted}, obtenido {actual}. La publicación no es segura.")
 
 
 def verify_reference(km, config, manifest):

@@ -211,7 +211,14 @@ La captura lee el mapa activo de X11 en sesiones X11; en Wayland resuelve
 los códigos evdev de XKB sin consultar XWayland. Si no puede identificar
 el código físico, no lo deduce del carácter escrito. Todavía no se detecta
 la geometría exacta del dispositivo ni se admiten remapeos generales de
-atajos del teclado numérico, funciones o multimedia. Fn puede ser una
+atajos de función o multimedia. Los atajos del teclado numérico (excepto
+Num Lock) admiten destinos imprimibles con Ctrl/Alt/Super y Shift opcional,
+sin cambiar los modificadores ni usar AltGr, siempre que dispongan de un
+grupo XKB dedicado. Se valida la salida con Num Lock activado y desactivado,
+así como la conservación de los demás estados. Si requieren un grupo
+condicional compartido, se rechaza la publicación para no alterar Num Lock.
+Los borradores previos requieren guardar y publicar explícitamente.
+Fn puede ser una
 función del firmware, sin evento XKB propio. Si produce otro código, UOK
 detecta su posición cuando el dispositivo la anuncia o se captura en el
 editor. Las posiciones de función y multimedia que no admiten una edición

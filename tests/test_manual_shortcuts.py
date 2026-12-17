@@ -87,3 +87,47 @@ class ManualShortcutsTests(unittest.TestCase):
         original = 'default partial alphanumeric_keys xkb_symbols "basic" { include "us(dvorak)" include "level3(ralt_switch)" };'
         manual.build(original, config(binding("AC06", ["ctrl"], "z"),
                                       binding("AC06", ["ctrl", "shift"], "z")))
+
+
+    def test_keypad_requires_dedicated_group(self):
+        with self.assertRaisesRegex(ValueError, "grupo dedicado"):
+            manual.plan(config(binding("AC06", ["ctrl"], "z"),
+                               binding("AC06", ["ctrl", "shift"], "z"),
+                               binding("KP7", ["alt"], "b")))
+        for key, mods in (("NMLK", ["ctrl"]), ("KP7", ["ctrl", "altgr"])):
+            with self.subTest(key=key, mods=mods), self.assertRaises(ValueError):
+                manual.plan(config(binding(key, mods, "z")))
+
+    def test_keypad_real_rules_with_numlock_and_reference(self):
+        import test_ctrl_shortcuts as ctrl_tests
+        if not ctrl_tests.has_modern_xkbcli():
+            self.skipTest("requires xkbcli >= 1.13")
+        for reference, source in (
+            ("original", ctrl_tests.SOURCE),
+            ("qwerty", ctrl_tests.SOURCE),
+            ("qwerty", 'default xkb_symbols "basic" { include "de(neo)" };'),
+        ):
+            with self.subTest(reference=reference, source=source):
+                manual.build_publication(source, config(
+                    binding("KP7", ["ctrl"], "z"),
+                    binding("KP7", ["ctrl", "shift"], "z"),
+                    reference=reference), "uok_check_keypad")
+        manual.build_publication(ctrl_tests.SOURCE, config(
+            binding("KP7", ["ctrl"], "z"),
+            binding("KP7", ["ctrl", "shift"], "z"),
+            binding("AB04", ["alt"], "b")), "uok_check_keypad_shared")
+
+    def test_keypad_verification_checks_numlock(self):
+        from unittest.mock import Mock
+        data = config(binding("KP7", ["ctrl"], "z"), reference="original")
+        _, _, states = manual.plan(data)
+        km = Mock()
+        def sample(key, state, group, numlock=False):
+            if group:
+                if numlock:
+                    return ("7", ("Control",))
+                return manual.target_sample("z", state)
+            return ("KP_Home", ())
+        km.sample.side_effect = sample
+        with self.assertRaises(ValueError):
+            manual.verify_keypad(km, data, {"states": states})
