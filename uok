@@ -655,6 +655,10 @@ def _uok_compile_layout(layout):
     return ["xkbcli", "compile-keymap", "--layout", layout]
 
 def cmd_doctor(args):
+    if getattr(args, "hardware", False):
+        from uok_backends import physical_keys
+        print(physical_keys.hardware_report())
+        return
     problems = []
     rules = Path("/usr/share/X11/xkb/rules/evdev.xml")
     dtd = Path("/usr/share/X11/xkb/rules/xkb.dtd")
@@ -853,7 +857,9 @@ Command-specific help:
     p = sub.add_parser("editor",help="Open the visual keyboard layout editor")
     p.set_defaults(func=cmd_editor)
     p = sub.add_parser("doctor", help="Diagnose XKB, GNOME, and IBus state")
-    p.add_argument("--system-only",action="store_true",help="Only check global XKB registry/keymap health")
+    scope = p.add_mutually_exclusive_group()
+    scope.add_argument("--system-only",action="store_true",help="Only check global XKB registry/keymap health")
+    scope.add_argument("--hardware",action="store_true",help="Read advertised keyboard capabilities without device identifiers or input events")
     p.add_argument("--no-fail",action="store_true",help="Print problems but return success")
     p.set_defaults(func=cmd_doctor)
     args = parser.parse_args()

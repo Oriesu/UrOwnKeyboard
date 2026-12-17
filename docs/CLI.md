@@ -24,7 +24,7 @@ La utilidad instalada es `uok` (también puedes ejecutar `python3 ./uok` desde e
 | `uok restore` | Vuelve a aplicar el perfil UOK guardado; sin perfil propio, deja la fuente sin cambios. **No reconstruye automáticamente los ajustes previos del escritorio.** |
 | `uok editor` | Abre el editor visual GTK en una sesión gráfica. |
 | `uok cleanup-wayland --dry-run` | Diagnostica registros XKB marcados por UOK sin perfil asociado. La ejecución destructiva está bloqueada en esta rama. |
-| `uok doctor [--system-only] [--no-fail]` | Diagnostica el registro XKB, compilación, sesión, GNOME e IBus. |
+| `uok doctor [--system-only | --hardware] [--no-fail]` | Diagnostica el registro XKB, compilación, sesión, GNOME e IBus. |
 
 
 
@@ -83,6 +83,7 @@ Revisa las rutas e IDs propuestos. La ejecución destructiva no está disponible
 ```bash
 uok doctor
 uok doctor --system-only
+uok doctor --hardware
 ```
 
 - `--system-only`: examina el registro y la compilación XKB sin el diagnóstico de sesión.
@@ -194,6 +195,11 @@ las filas al cambiar de distribución. Las posiciones adicionales con símbolos
 definidos (por ejemplo AE13 y AB11 de JIS) aparecen en sus filas; también
 puedes añadir una posición pulsando la tecla física. Un mapa XKB enumera
 posiciones posibles, no demuestra qué teclas existen en el dispositivo.
+`uok doctor --hardware` muestra las posiciones anunciadas agrupadas por
+dispositivo, sin nombres, rutas físicas ni números de serie y sin leer
+eventos de entrada. La detección automática del teclado numérico exige
+los diez dígitos en un mismo grupo físico (puede ser un teclado externo),
+no la suma de varios dispositivos. La geometría continúa siendo orientativa.
 La captura lee el mapa activo de X11 en sesiones X11; en Wayland resuelve
 los códigos evdev de XKB sin consultar XWayland. Si no puede identificar
 el código físico, no lo deduce del carácter escrito. Todavía no se detecta

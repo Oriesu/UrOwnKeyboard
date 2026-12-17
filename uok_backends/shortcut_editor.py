@@ -115,7 +115,8 @@ class ShortcutPanel(Gtk.Box):
         self.zoom.bind(scroll)
         frame, self.key_grid = keyboard_view.new_frame()
         self.keys = {}
-        self.hardware_keys = physical_keys.hardware_positions() if functions is None or keypad is None else hardware
+        inventory = physical_keys.hardware_inventory() if functions is None or keypad is None else None
+        self.hardware_keys = physical_keys.advertised_positions(inventory) if functions is None or keypad is None else hardware
         self.captured = set(captured)
         if profile and original_keymap is None and original_symbols is None:
             try:
@@ -131,7 +132,7 @@ class ShortcutPanel(Gtk.Box):
                            refresh=False, functions=physical_keys.function_row(
                                self.hardware_keys, self.captured, symbols=self.original_symbols)
                            if functions is None else functions,
-                           keypad=physical_keys.has_numeric_keypad(self.hardware_keys) if keypad is None else keypad,
+                           keypad=physical_keys.inventory_has_numeric_keypad(inventory) if keypad is None else keypad,
                            geometry=geometry)
         for mod in self.mods:
             mod.connect("toggled", self.refresh)

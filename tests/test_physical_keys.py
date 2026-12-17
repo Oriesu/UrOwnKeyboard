@@ -278,3 +278,33 @@ class HardwareGeometryTests(unittest.TestCase):
             self.assertTrue(k.has_numeric_keypad(k.hardware_positions(root)))
             path.write_text("invalid")
             self.assertFalse(k.has_numeric_keypad(k.hardware_positions(root)))
+
+    def test_inventory_does_not_infer_keypad_from_unrelated_devices(self):
+        import struct
+        bits = struct.calcsize("L") * 8
+        def bitmap(numbers):
+            words = [sum(1 << (x % bits) for x in numbers if x // bits == i)
+                     for i in range(max(numbers) // bits + 1)]
+            return " ".join(f"{word:x}" for word in reversed(words))
+        digits = (82, 79, 80, 81, 75, 76, 77, 71, 72, 73)
+        mapping = {number + 8: f"KP{i}" for i, number in enumerate(digits)}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for i, subset in enumerate((digits[:5], digits[5:])):
+                device = root / f"event{i}/device"
+                (device / "capabilities").mkdir(parents=True)
+                (device / "phys").write_text(f"private-identifier-{i}/input0")
+                (device / "capabilities/key").write_text(bitmap({28, 30, 44, 57, *subset}))
+            with patch.object(k, "evdev_keycodes", return_value=mapping):
+                inventory = k.hardware_inventory(root)
+                self.assertEqual(len(inventory), 2)
+                self.assertEqual(k.advertised_positions(inventory), set(mapping.values()))
+                self.assertFalse(k.inventory_has_numeric_keypad(inventory))
+                report = k.hardware_report(root)
+                self.assertIn("Automatic keypad: no", report)
+                self.assertIn("Keyboard device groups: 2", report)
+                self.assertNotIn("private-identifier", report)
+                # The same two interfaces associated with one physical unit
+                # may jointly expose a complete keypad.
+                (root / "event1/device/phys").write_text("private-identifier-0/input1")
+                self.assertTrue(k.inventory_has_numeric_keypad(k.hardware_inventory(root)))

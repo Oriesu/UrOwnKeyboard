@@ -192,12 +192,12 @@ def _device_group(device):
     return ("phys", re.sub(r"/input\d+$", "", phys))
 
 
-def hardware_positions(root=Path("/sys/class/input")):
-    """Read advertised capabilities, never input events. None means unknown.
+def hardware_inventory(root=Path("/sys/class/input")):
+    """Read advertised capabilities by device, never input events.
 
-    A keyboard may advertise keys it does not physically have; the union of
-    attached keyboard devices is not a measurement of their physical geometry.
-    Include secondary interfaces only when associated with a detected keyboard.
+    None means unknown. Keep associated interfaces together, but never merge
+    unrelated devices into a single inferred physical keyboard. No device
+    identifiers, names, serial numbers or paths leave this function.
     """
     codes = evdev_keycodes()
     if not codes:
@@ -214,12 +214,49 @@ def hardware_positions(root=Path("/sys/class/input")):
         except (OSError, ValueError):
             continue
         keyboard = {28, 30, 44, 57} <= keys or {71, 72, 73, 79, 80, 81, 82} <= keys
-        group = _device_group(resolved.parent.parent)
+        device = resolved.parent.parent
+        group = _device_group(device) or ("unassociated", str(device))
         devices.append((keyboard, group, {codes[k + 8] for k in keys if k + 8 in codes}))
-    known_groups = {group for keyboard, group, _ in devices if keyboard and group is not None}
-    keyboards = [names for keyboard, group, names in devices
-                 if keyboard or group is not None and group in known_groups]
-    return frozenset().union(*keyboards) if keyboards else None
+    known_groups = {group for keyboard, group, _ in devices if keyboard}
+    keyboards = {}
+    for _, group, names in devices:
+        if group in known_groups:
+            keyboards.setdefault(group, set()).update(names)
+    return tuple(frozenset(names) for names in keyboards.values()) or None
+
+
+def advertised_positions(inventory):
+    return frozenset().union(*inventory) if inventory else None
+
+
+def hardware_positions(root=Path("/sys/class/input")):
+    """Compatibility: union of advertised positions for the editing views."""
+    return advertised_positions(hardware_inventory(root))
+
+
+def inventory_has_numeric_keypad(inventory):
+    """All ten digits must belong to one device, not the combined inventory."""
+    return any(has_numeric_keypad(device) for device in inventory or ())
+
+
+def hardware_report(root=Path("/sys/class/input")):
+    inventory = hardware_inventory(root)
+    if not inventory:
+        return "Keyboard hardware: unknown (no readable keyboard capabilities)"
+    lines = ["Keyboard hardware: advertised positions, not verified physical geometry",
+             f"Keyboard device groups: {len(inventory)}"]
+    for index, keys in enumerate(inventory, 1):
+        alpha = sorted(key for key in keys if is_alphanumeric(key))
+        functions = sorted(key for key in keys if is_function(key))
+        keypad = sorted(keys & KEYPAD_CODES)
+        lines.extend([f"Device {index}:",
+                      "  Alphanumeric: " + (", ".join(alpha) or "none"),
+                      "  Function positions: " + (", ".join(functions) or "none"),
+                      "  Keypad positions: " + (", ".join(keypad) or "none"),
+                      "  Ten keypad digits advertised: " + ("yes" if has_numeric_keypad(keys) else "no"),
+                      "  Other positions: " + (", ".join(sorted(keys - set(alpha) - set(functions) - set(keypad))) or "none")])
+    lines.append("Automatic keypad: " + ("yes" if inventory_has_numeric_keypad(inventory) else "no"))
+    return "\n".join(lines)
 
 
 def media_position(code, symbols):

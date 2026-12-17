@@ -505,7 +505,8 @@ class UokLayoutEditor(Gtk.Window):
         self.layout_keycodes = parse_keycodes(text)
         self.keycode_to_name = physical_keys.session_keycodes()
         self.captured_positions = set()
-        self.hardware_keys = physical_keys.hardware_positions()
+        self.hardware_inventory = physical_keys.hardware_inventory()
+        self.hardware_keys = physical_keys.advertised_positions(self.hardware_inventory)
         self.geometry = "auto"
         self.positions = physical_keys.visible_positions(self.layout_keycodes, self.base_symbols,
                                                         self.hardware_keys, geometry=self.geometry)
@@ -516,7 +517,7 @@ class UokLayoutEditor(Gtk.Window):
         self.extra_keys = []
         self.captured_special = set()
         self.function_key_row = physical_keys.function_row(self.hardware_keys, symbols=self.base_symbols)
-        self.show_keypad = physical_keys.has_numeric_keypad(self.hardware_keys)
+        self.show_keypad = physical_keys.inventory_has_numeric_keypad(self.hardware_inventory)
         # Separador redimensionable izquierda/derecha.
         root_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
         root_paned.set_wide_handle(True)
@@ -1146,7 +1147,8 @@ def show_layout_preview(profile_id=None, source=None):
     if not symbols:
         raise ValueError("No XKB symbols found")
     codes = parse_keycodes(text)
-    hardware = physical_keys.hardware_positions()
+    inventory = physical_keys.hardware_inventory()
+    hardware = physical_keys.advertised_positions(inventory)
     positions = physical_keys.visible_positions(codes, symbols, hardware)
     functions = physical_keys.function_row(hardware, symbols=symbols)
     function_codes = {item[0] for item in functions}
@@ -1164,7 +1166,7 @@ def show_layout_preview(profile_id=None, source=None):
     frame, canvas = keyboard_view.new_frame()
     scroll.add(frame)
     pad_toggle = Gtk.CheckButton(label="Teclado numérico")
-    pad_toggle.set_active(physical_keys.has_numeric_keypad(hardware))
+    pad_toggle.set_active(physical_keys.inventory_has_numeric_keypad(inventory))
     toolbar.pack_start(pad_toggle, False, False, 0)
     def draw():
         for child in canvas.get_children():
