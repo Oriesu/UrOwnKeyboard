@@ -195,3 +195,50 @@ class RefreshTests(unittest.TestCase):
         with self.assertRaises(ime.IMEError):
             ime.refresh_registry()
         self.command.assert_called_once()
+
+
+class CompositionModeTests(unittest.TestCase):
+    def setUp(self):
+        self.hira = {"key": "InputMode.Hiragana", "label": "Hiragana",
+                     "type": "radio", "checked": False}
+        self.latin = {"key": "InputMode.Latin", "label": "Latin",
+                      "type": "radio", "checked": True}
+        self.kata = {"key": "InputMode.Katakana", "label": "Katakana",
+                     "type": "radio", "checked": True}
+        self.addCleanup(patch.stopall)
+        patch.object(bridge, "current_source", return_value=("ibus", "anthy")).start()
+        patch.object(ime, "current_engine", return_value="anthy").start()
+        patch.object(ime.time, "sleep").start()
+
+    def test_explicit_activation_turns_latin_into_hiragana(self):
+        with patch.object(bridge, "ime_properties", return_value=[self.hira, self.latin]), \
+             patch.object(ime, "set_mode", return_value=True) as change:
+            self.assertIn("Hiragana confirmado", ime.ensure_composition("anthy"))
+        change.assert_called_once_with("anthy", "InputMode.Hiragana")
+
+    def test_preserves_active_katakana(self):
+        with patch.object(bridge, "ime_properties", return_value=[self.hira, self.kata]), \
+             patch.object(ime, "set_mode") as change:
+            self.assertIn("Katakana", ime.ensure_composition("anthy"))
+        change.assert_not_called()
+
+    def test_unannounced_property_is_not_guessed(self):
+        with patch.object(bridge, "ime_properties", return_value=[self.latin]), \
+             patch.object(ime, "set_mode") as change:
+            self.assertIn("no confirmado", ime.ensure_composition("anthy"))
+        change.assert_not_called()
+
+    def test_other_engines_are_not_modified(self):
+        with patch.object(bridge, "ime_properties") as props:
+            self.assertEqual(ime.ensure_composition("mozc-jp"), "")
+        props.assert_not_called()
+
+    def test_checked_mode_requires_readback(self):
+        with patch.object(bridge, "ime_properties", return_value=[self.hira, self.latin]), \
+             patch.object(bridge, "set_ime_property", return_value=True) as set_prop:
+            self.assertFalse(ime.set_mode("anthy", self.hira["key"]))
+        set_prop.assert_called_once_with("anthy", self.hira["key"])
+        with patch.object(bridge, "ime_properties", side_effect=[
+                [self.hira, self.latin], [dict(self.hira, checked=True)]]), \
+             patch.object(bridge, "set_ime_property", return_value=True):
+            self.assertTrue(ime.set_mode("anthy", self.hira["key"]))

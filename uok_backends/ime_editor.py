@@ -176,6 +176,10 @@ def show(parent=None):
     box.pack_start(status, False, False, 0)
     test_controls = Gtk.Box(spacing=8)
     test_controls.pack_start(Gtk.Label(label="Comprobación de escritura", xalign=0), True, True, 0)
+    direct_ibus = Gtk.CheckButton(label="IBus directo")
+    direct_ibus.set_active(ime.gtk_ibus_module_available())
+    direct_ibus.set_tooltip_text("Usar el módulo GTK de IBus solo en este campo de prueba; no cambia el resto de aplicaciones")
+    test_controls.pack_end(direct_ibus, False, False, 0)
     modes_button = Gtk.Button(label="Modo de escritura…")
     test_controls.pack_end(modes_button, False, False, 0)
     box.pack_start(test_controls, False, False, 0)
@@ -184,12 +188,24 @@ def show(parent=None):
     inventory = []
     current = None
     real_engine = None
+    mode_text = ""
+    probe_running = False
     busy = False
     supported = ime.is_gnome_wayland()
     can_packages = packages.package_actions_available()
 
+    def update_test_context(*_):
+        active = bool(current and current[0] == "ibus" and real_engine == current[1])
+        direct_ibus.set_sensitive(active)
+        wanted = "ibus" if active and direct_ibus.get_active() else None
+        if test.get_property("im-module") != wanted:
+            test.set_property("im-module", wanted)
+
+    direct_ibus.connect("toggled", update_test_context)
+
     def select_mode(*_):
-        if not current or current[0] != "ibus":
+        nonlocal busy
+        if busy or not current or current[0] != "ibus":
             return
         engine = current[1]
         rows = ime.bridge.ime_properties(engine)
@@ -205,7 +221,7 @@ def show(parent=None):
         combo = Gtk.ComboBoxText()
         for index, row in enumerate(rows):
             combo.append(str(index), ("✓ " if row["checked"] else "") + row["label"])
-        combo.set_active(0)
+        combo.set_active(next((i for i, row in enumerate(rows) if row["checked"] and row["key"].startswith("InputMode.")), 0))
         area.pack_start(combo, False, False, 0)
         chooser.show_all()
         accepted = chooser.run() == Gtk.ResponseType.OK
@@ -213,10 +229,21 @@ def show(parent=None):
         chooser.destroy()
         if accepted and index >= 0:
             row = rows[index]
-            if ime.bridge.set_ime_property(engine, row["key"]):
-                status.set_text("Cambio de modo solicitado a IBus. Comprueba la escritura.")
-            else:
-                status.set_text("IBus no aceptó el cambio de modo.")
+            test.grab_focus()
+            busy = True
+            sensitivity()
+            status.set_text("Aplicando modo de escritura…")
+            def finished_mode(ok):
+                nonlocal busy
+                busy = False
+                status.set_text("Modo de escritura confirmado." if ok else
+                                "IBus no confirmó el cambio de modo.")
+                sensitivity()
+                return False
+            def worker():
+                ok = ime.set_mode(engine, row["key"])
+                GLib.idle_add(finished_mode, ok)
+            threading.Thread(target=worker, daemon=True).start()
         test.grab_focus()
 
     modes_button.connect("clicked", select_mode)
@@ -243,10 +270,12 @@ def show(parent=None):
         buttons["install"].set_label("Publicar" if row and row.custom else "Instalar")
         buttons["uninstall"].set_label("Retirar publicación" if row and row.custom else "Desinstalar")
         buttons["activate"].set_sensitive(bool(not busy and supported and current and row and
-                                                (row.ready or can_refresh(row)) and (current != ("ibus", row.engine) or real_engine != row.engine)))
+                                                (row.ready or can_refresh(row))))
+        buttons["activate"].set_label("Reactivar" if row and row.engine and current == ("ibus", row.engine) else "Activar")
         # Always allow returning to normal typing, irrespective of selection.
         buttons["deactivate"].set_sensitive(bool(not busy and supported and current and current[0] == "ibus"))
         modes_button.set_sensitive(bool(not busy and current and current[0] == "ibus" and real_engine == current[1]))
+        update_test_context()
         shortcut_button.set_sensitive(bool(not busy and supported and row and row.engine and row.ready))
         refresh_button.set_sensitive(not busy)
         custom_button.set_sensitive(not busy)
@@ -275,11 +304,18 @@ def show(parent=None):
             matches = [it for it in model if it[4] < len(inventory) and inventory[it[4]].package == keep[1]]
             if len(matches) == 1:
                 view.get_selection().select_path(matches[0].path)
+        if view.get_selection().get_selected()[1] is None and not query and current and current[0] == "ibus":
+            active = next((it for it in model if it[4] < len(inventory)
+                           and inventory[it[4]].engine == current[1]), None)
+            if active is not None:
+                view.get_selection().select_path(active.path)
+                view.scroll_to_cell(active.path, None, False, 0, 0)
         if current and current[0] == "xkb":
             active_label.set_text("Escritura normal · " + current[1])
         elif current and current[0] == "ibus":
             active_label.set_text(("Método activo · " if real_engine == current[1] else
-                                   "Fuente seleccionada · IBus no confirmado · ") + current[1])
+                                   "Fuente seleccionada · IBus no confirmado · ") + current[1]
+                                  + (" · " + mode_text if mode_text else ""))
         else:
             active_label.set_text("Fuente activa no verificada")
         sensitivity()
@@ -300,7 +336,8 @@ def show(parent=None):
             GLib.idle_add(loaded, result, ime.current_engine() if result[2] and result[2][0] == "ibus" else None)
 
         def loaded(result, engine):
-            nonlocal inventory, current, busy, real_engine
+            nonlocal inventory, current, busy, real_engine, mode_text
+            mode_text = ""
             real_engine = engine
             previous = selected()
             keep = (previous.engine, previous.package) if previous else ("", "", "")
@@ -362,6 +399,7 @@ def show(parent=None):
         status.set_text("Operación en curso…")
 
         def worker():
+            operation_ok = False
             try:
                 if operation == "deactivate":
                     result = ime.deactivate()
@@ -377,16 +415,18 @@ def show(parent=None):
                 else:
                     result = getattr(packages, operation)(ident)
                 detail = result.message
+                operation_ok = result.ok
             except (ime.IMEError, OSError, ValueError, c.PublicationError) as exc:
                 detail = str(exc)
             try:
                 state = packages.catalog()
             except (ime.IMEError, OSError, ValueError, c.PublicationError) as exc:
                 state = ([], str(exc), None)
-            GLib.idle_add(finished, state, detail, ime.current_engine() if state[2] and state[2][0] == "ibus" else None)
+            GLib.idle_add(finished, state, detail, ime.current_engine() if state[2] and state[2][0] == "ibus" else None, operation_ok)
 
-        def finished(state, detail, engine):
-            nonlocal inventory, current, busy, real_engine
+        def finished(state, detail, engine, operation_ok):
+            nonlocal inventory, current, busy, real_engine, mode_text
+            mode_text = ""
             real_engine = engine
             previous = selected()
             keep = (previous.engine, previous.package) if previous else ("", "", "")
@@ -396,19 +436,52 @@ def show(parent=None):
             filter_rows(keep=keep)
             if operation in ("activate", "deactivate"):
                 test.grab_focus()
+                if (operation_ok and operation == "activate" and current == ("ibus", "anthy")
+                        and real_engine == "anthy" and row and (row.engine == "anthy" or row.package == "ibus-anthy")):
+                    # Properties may only appear after the input context is focused.
+                    def confirm_after_focus():
+                        nonlocal busy
+                        if not dialog.get_visible() or busy or current != ("ibus", "anthy"):
+                            return False
+                        busy = True
+                        sensitivity()
+                        def finish_composition(detail):
+                            nonlocal busy
+                            busy = False
+                            status.set_text(detail)
+                            sensitivity()
+                            return False
+                        def worker():
+                            detail = ime.ensure_composition("anthy")
+                            GLib.idle_add(finish_composition, detail)
+                        threading.Thread(target=worker, daemon=True).start()
+                        return False
+                    GLib.timeout_add(200, confirm_after_focus)
             return False
 
         threading.Thread(target=worker, daemon=True).start()
 
     # Update active status after an external GNOME switch without changing the catalog.
     def check_current():
-        nonlocal current, real_engine
-        if not busy and supported:
+        nonlocal probe_running
+        if busy or not supported or probe_running:
+            return True
+        probe_running = True
+        def worker():
             observed = ime.bridge.current_source()
-            if observed != current:
-                current = observed
-                real_engine = ime.current_engine() if current and current[0] == "ibus" else None
+            engine = ime.current_engine() if observed and observed[0] == "ibus" else None
+            mode = ime.mode_description(engine, ime.bridge.ime_properties(engine)) if engine == "anthy" else ""
+            GLib.idle_add(observed_state, observed, engine, mode)
+        def observed_state(observed, engine, mode):
+            nonlocal current, real_engine, mode_text, probe_running
+            probe_running = False
+            if busy or not dialog.get_visible():
+                return False
+            if (observed, engine, mode) != (current, real_engine, mode_text):
+                current, real_engine, mode_text = observed, engine, mode
                 filter_rows()
+            return False
+        threading.Thread(target=worker, daemon=True).start()
         return True
 
     def edit_shortcut(*_):

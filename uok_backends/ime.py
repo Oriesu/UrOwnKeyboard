@@ -76,6 +76,17 @@ def current_engine():
     return None
 
 
+
+def gtk_ibus_module_available():
+    """Positive evidence for Debian's GTK3 IBus module (not a system change)."""
+    try:
+        result = subprocess.run(["dpkg-query", "-W", "-f=${db:Status-Status}", "ibus-gtk3"],
+                                text=True, capture_output=True, timeout=2)
+        return result.returncode == 0 and result.stdout.strip() == "installed"
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def refresh_registry(expected=None):
     """Explicit, user-session-only native refresh; never kill or launch a daemon."""
     if not is_gnome_wayland():
@@ -189,6 +200,73 @@ def _last_normal(sources):
     return next((source for source in sources if source[0] == "xkb"), None)
 
 
+
+# Native property IDs, never a simulated keyboard shortcut. Only Anthy's
+# contract has been identified so far; other engines keep their choices.
+ANTHY_HIRAGANA = "InputMode.Hiragana"
+ANTHY_LATIN = {"InputMode.Latin", "InputMode.WideLatin", "InputMode.WideLatinMode"}
+
+
+def mode_description(engine, rows):
+    if engine == "anthy" and rows:
+        mode = next((row for row in rows if row["key"].startswith("InputMode.")
+                     and row["type"] == "radio" and row["checked"]), None)
+        if mode:
+            return mode["label"] + (" · escritura latina" if mode["key"] in ANTHY_LATIN else "")
+    return ""
+
+
+def set_mode(engine, key):
+    """Ask IBus via its properties and verify the resulting checked state."""
+    if bridge.current_source() != ("ibus", engine) or current_engine() != engine:
+        return False
+    rows = bridge.ime_properties(engine) or []
+    row = next((r for r in rows if r["key"] == key), None)
+    if row is None:
+        return False
+    desired = not row["checked"] if row["type"] == "toggle" else True
+    if row["checked"] == desired:
+        return True
+    if not bridge.set_ime_property(engine, key):
+        return False
+    for attempt in range(8):
+        if bridge.current_source() != ("ibus", engine):
+            return False
+        observed = bridge.ime_properties(engine) or []
+        if any(r["key"] == key and r["checked"] == desired for r in observed):
+            return True
+        if attempt < 7:
+            time.sleep(.15)
+    return False
+
+
+def ensure_composition(engine):
+    """On explicit activation, leave Anthy's direct Latin mode if advertised.
+
+    Preserve an already chosen Kana/Hiragana mode. Unknown engines or
+    unannounced properties are never guessed or modified.
+    """
+    if engine != "anthy":
+        return ""
+    rows = []
+    for attempt in range(6):
+        if bridge.current_source() != ("ibus", engine):
+            return "La fuente cambió antes de confirmar el modo de escritura."
+        rows = bridge.ime_properties(engine) or []
+        if any(r["key"] == ANTHY_HIRAGANA for r in rows):
+            break
+        if attempt < 5:
+            time.sleep(.15)
+    active = next((r for r in rows if r["key"].startswith("InputMode.")
+                   and r["type"] == "radio" and r["checked"]), None)
+    if active and active["key"] not in ANTHY_LATIN:
+        return "Modo: " + active["label"]
+    target = next((r for r in rows if r["key"] == ANTHY_HIRAGANA and r["type"] == "radio"), None)
+    if target and set_mode(engine, ANTHY_HIRAGANA):
+        return "Modo de composición Hiragana confirmado."
+    return "Motor seleccionado; modo de composición no confirmado. Elige Hiragana en Modo de escritura."
+
+
 def activate(engine):
     if isinstance(engine, str) and engine.startswith("m17n:t:uok-"):
         from . import composition as c, composition_native as native
@@ -217,8 +295,9 @@ def activate(engine):
         observed = current_engine()
         if observed == engine:
             _remember_engine(engine)
+            detail = ensure_composition(engine)
             return ActivationResult.ok_result("Motor IBus confirmado: " + engine
-                                             + ". Comprueba su modo de escritura.")
+                                             + ". " + (detail or "Comprueba su modo de escritura."))
         if attempt < 11:
             time.sleep(.2)
     raise IMEError("GNOME seleccionó " + engine + ", pero IBus informa: "

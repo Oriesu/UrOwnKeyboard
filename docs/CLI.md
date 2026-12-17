@@ -78,6 +78,13 @@ al activar un IME, y permite cambiarla mediante UOK sin desactivar el motor.
 El puente confirma el mapa solicitado y el motor IBus; la composición efectiva
 debe comprobarse en el campo de texto. «Modo de escritura…» ofrece las
 propiedades de selección publicadas por el motor (por ejemplo Hiragana).
+El botón «Reactivar» permite volver a solicitar el modo de composición de
+Anthy: si está en Latin, se selecciona Hiragana únicamente si el motor
+anuncia esa propiedad y se verifica su estado; otros modos japoneses
+seleccionados se conservan. Si no se confirma el modo, se indica
+explícitamente. El campo de prueba puede usar el módulo GTK3 IBus directo
+(solo en ese campo; por defecto cuando se detecta ibus-gtk3). El texto ya
+introducido no se transforma al activar el motor.
 «Atajo…» asigna opcionalmente una combinación nativa de GNOME a cada motor,
 sin asignación por defecto y sin interceptar el teclado. No sustituye las
 combinaciones internas que controla cada motor. El indicador permite alternar
