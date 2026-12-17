@@ -84,7 +84,8 @@ class PositionTests(unittest.TestCase):
             self.assertEqual(rows[-1][3], ("SPCE", "Space", 5.5))
             self.assertEqual(rows[1 if geometry != "ansi" else 2][-1][0], "RTRN")
             with patch.object(k, "native_special_editability", side_effect=frozenset):
-                functions = k.function_row({f"FK{i:02}" for i in range(1, 25)})
+                functions = k.function_row({f"FK{i:02}" for i in range(1, 25)},
+                                           captured={f"FK{i:02}" for i in range(13, 25)})
             wrapped = k.wrap_key_items(functions, rows)
             self.assertEqual([item for row in wrapped for item in row], functions)
             self.assertGreater(len(wrapped[0]), 12)
@@ -308,3 +309,18 @@ class HardwareGeometryTests(unittest.TestCase):
                 # may jointly expose a complete keypad.
                 (root / "event1/device/phys").write_text("private-identifier-0/input1")
                 self.assertTrue(k.inventory_has_numeric_keypad(k.hardware_inventory(root)))
+
+    def test_controller_advertising_all_slots_does_not_invent_extended_geometry(self):
+        names = k.ISO_POSITIONS | {"AE13", "AB11"}
+        hardware = names | {f"FK{i:02}" for i in range(1, 25)} | {"I179"}
+        codes = dict(enumerate(sorted(names), 8))
+        symbols = {"AE13": ["NoSymbol"], "AB11": ["NoSymbol"], "I179": ["XF86Tools"]}
+        self.assertEqual(k.visible_positions(codes, symbols, hardware), k.ISO_POSITIONS)
+        self.assertEqual(k.row_geometry("auto", hardware), "iso")
+        self.assertIn("AE13", k.visible_positions(codes, symbols, hardware, captured={"AE13"}))
+        self.assertIn("AE13", k.visible_positions(codes, symbols, hardware, geometry="jis"))
+        with patch.object(k, "native_special_editability", side_effect=frozenset):
+            self.assertEqual({row[0] for row in k.function_row(hardware, symbols=symbols)},
+                             {f"FK{i:02}" for i in range(1, 13)})
+            captured = {row[0] for row in k.function_row(hardware, {"FK24", "I179"}, symbols=symbols)}
+            self.assertTrue({"FK24", "I179"} <= captured)

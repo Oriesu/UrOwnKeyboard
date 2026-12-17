@@ -239,6 +239,16 @@ def inventory_has_numeric_keypad(inventory):
     return any(has_numeric_keypad(device) for device in inventory or ())
 
 
+def broad_function_capabilities(advertised):
+    """All 24 slots usually describe a controller vocabulary, not keycaps.
+
+    Treat such a report conservatively; a real extended keyboard can still
+    confirm extra positions by capture. Never classify it as virtual on this
+    basis alone.
+    """
+    return advertised is not None and {f"FK{i:02}" for i in range(1, 25)} <= advertised
+
+
 def hardware_report(root=Path("/sys/class/input")):
     inventory = hardware_inventory(root)
     if not inventory:
@@ -255,7 +265,12 @@ def hardware_report(root=Path("/sys/class/input")):
                       "  Keypad positions: " + (", ".join(keypad) or "none"),
                       "  Ten keypad digits advertised: " + ("yes" if has_numeric_keypad(keys) else "no"),
                       "  Other positions: " + (", ".join(sorted(keys - set(alpha) - set(functions) - set(keypad))) or "none")])
-    lines.append("Automatic keypad: " + ("yes" if inventory_has_numeric_keypad(inventory) else "no"))
+    if any(broad_function_capabilities(keys) for keys in inventory):
+        lines.append("Broad function capabilities: all F1-F24 advertised; extended keys require capture in the editor")
+    if any({"LSGT", "AE13", "AB11"} <= keys for keys in inventory):
+        lines.append("Geometry ambiguous: ISO and JIS positions advertised together")
+    lines.append("Automatic keypad: " + ("yes" if inventory_has_numeric_keypad(inventory) else "no")
+                 + " (advertised, not physically confirmed)")
     return "\n".join(lines)
 
 
@@ -298,6 +313,10 @@ def function_row(advertised, captured=(), *, symbols=None):
     """Expose only function/media positions the native editor can modify."""
     positions = ({f"FK{i:02}" for i in range(1, 13)}
                  if advertised is None else set(advertised))
+    if broad_function_capabilities(advertised):
+        # A controller advertising every function slot is insufficient evidence
+        # of a physical extended or media row. Capture can add editable keys.
+        positions &= {f"FK{i:02}" for i in range(1, 13)}
     positions.update(captured)
     symbols = symbols or {}
     codes = [code for code in sorted(positions) if is_function(code)]
@@ -386,8 +405,9 @@ def visible_positions(keycodes, symbols, advertised=None, captured=(), geometry=
     """Select the editing view, independently of profile/compiler capabilities.
 
     Map mode preserves portability, even for keys not on the current device.
-    Automatic mode trusts only a sufficiently complete advertised alphabetic
-    block; otherwise a conventional layout-map view is safer than hiding keys.
+    Automatic mode trusts the ordinary advertised alphabetic block, but
+    extra positions outside ISO require an actual symbol in the selected map
+    or explicit capture. A controller can advertise ISO and JIS together.
     Captured positions always remain reachable, including in manual templates.
     """
     mapped = layout_positions(keycodes, symbols)
@@ -395,6 +415,7 @@ def visible_positions(keycodes, symbols, advertised=None, captured=(), geometry=
     if geometry == "auto":
         if advertised is not None and _CORE <= advertised:
             shown = {name for name in advertised if is_alphanumeric(name)} & available
+            shown &= ISO_POSITIONS | mapped
         else:
             shown = mapped
     elif geometry == "map":
@@ -432,6 +453,8 @@ def row_geometry(geometry, positions):
     """Use a conventional row arrangement; this is not physical measurement."""
     if geometry in {"ansi", "iso", "jis"}:
         return geometry
+    if "LSGT" in positions:
+        return "iso"
     if {"AE13", "AB11"} & set(positions):
         return "jis"
     if "LSGT" not in positions and _CORE <= positions:

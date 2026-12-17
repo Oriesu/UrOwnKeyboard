@@ -200,6 +200,11 @@ dispositivo, sin nombres, rutas físicas ni números de serie y sin leer
 eventos de entrada. La detección automática del teclado numérico exige
 los diez dígitos en un mismo grupo físico (puede ser un teclado externo),
 no la suma de varios dispositivos. La geometría continúa siendo orientativa.
+Si el controlador anuncia simultáneamente F1–F24, el modo visual muestra
+F1–F12 y las posiciones adicionales capturadas que superen la comprobación
+de editabilidad. Anunciar todas las posiciones de ISO y JIS no determina
+la forma del teclado: las posiciones extra sin símbolos se reservan para
+la selección manual o captura física.
 La captura lee el mapa activo de X11 en sesiones X11; en Wayland resuelve
 los códigos evdev de XKB sin consultar XWayland. Si no puede identificar
 el código físico, no lo deduce del carácter escrito. Todavía no se detecta
