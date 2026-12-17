@@ -4,7 +4,7 @@ import unicodedata
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, GLib
-from . import ime, ime_packages as packages
+from . import ime, ime_packages as packages, composition as c, composition_native as native
 
 
 def _normalized(text):
@@ -53,6 +53,13 @@ def show(parent=None):
         buttons[operation] = button
     refresh_button = Gtk.Button(label="Actualizar")
     controls.pack_end(refresh_button, False, False, 0)
+    custom_button = Gtk.Button(label="Métodos personalizados…")
+    controls.pack_end(custom_button, False, False, 0)
+    def open_custom(*_):
+        from . import composition_editor
+        composition_editor.show(dialog)
+        reload()
+    custom_button.connect("clicked", open_custom)
     box.pack_start(controls, False, False, 0)
     active_label = Gtk.Label(xalign=0, wrap=True)
     box.pack_start(active_label, False, False, 0)
@@ -77,20 +84,25 @@ def show(parent=None):
     def sensitivity(*_):
         row = selected()
         normal = bool(current and current[0] == "xkb")
-        buttons["install"].set_sensitive(bool(not busy and can_packages and row and row.package and
-                                               row.available and not row.installed))
-        buttons["uninstall"].set_sensitive(bool(not busy and supported and normal and can_packages and
-                                                 row and row.package and row.installed))
+        buttons["install"].set_sensitive(bool(not busy and row and
+                ((row.custom and supported and not row.published) or
+                 (can_packages and row.package and row.available and not row.installed))))
+        buttons["uninstall"].set_sensitive(bool(not busy and supported and normal and row and
+                ((row.custom and row.published) or (can_packages and row.package and row.installed))))
+        buttons["install"].set_label("Publicar" if row and row.custom else "Instalar")
+        buttons["uninstall"].set_label("Retirar publicación" if row and row.custom else "Desinstalar")
         buttons["activate"].set_sensitive(bool(not busy and supported and current and row and
                                                 row.ready and current != ("ibus", row.engine)))
         # Always allow returning to normal typing, irrespective of selection.
         buttons["deactivate"].set_sensitive(bool(not busy and supported and current and current[0] == "ibus"))
         refresh_button.set_sensitive(not busy)
+        custom_button.set_sensitive(not busy)
         close.set_sensitive(not busy)
 
-    def filter_rows(*_):
-        row = selected()
-        keep = (row.engine, row.package) if row else None
+    def filter_rows(*_, keep=None):
+        if keep is None:
+            row = selected()
+            keep = (row.engine, row.package) if row else None
         query = _normalized(search.get_text()).split()
         model.clear()
         for index, row in enumerate(inventory):
@@ -99,6 +111,8 @@ def show(parent=None):
                 continue
             if row.engine and current == ("ibus", row.engine):
                 state = "Activo"
+            elif row.custom:
+                state = "Publicado" if row.ready else "Publicado · pendiente de IBus o cambios" if row.published else "Diccionario local"
             elif row.installed:
                 state = "Instalado" if row.ready else "Instalado · pendiente de IBus"
             elif row.configured:
@@ -127,12 +141,14 @@ def show(parent=None):
         def worker():
             try:
                 result = packages.catalog()
-            except (ime.IMEError, OSError, ValueError) as exc:
+            except (ime.IMEError, OSError, ValueError, c.PublicationError) as exc:
                 result = ([], str(exc), None)
             GLib.idle_add(loaded, result)
 
         def loaded(result):
             nonlocal inventory, current, busy
+            previous = selected()
+            keep = (previous.engine, previous.package) if previous else ("", "", "")
             inventory, warning, current = result
             busy = False
             notes = [warning]
@@ -141,7 +157,7 @@ def show(parent=None):
             if not can_packages:
                 notes.append("Instalar/desinstalar requiere APT, dpkg y pkexec.")
             status.set_text(" ".join(note for note in notes if note))
-            filter_rows()
+            filter_rows(keep=keep)
             return False
 
         threading.Thread(target=worker, daemon=True).start()
@@ -152,7 +168,17 @@ def show(parent=None):
         if busy or (not row and operation != "deactivate"):
             return
         ident = row.package if operation in ("install", "uninstall") else row.engine if row else ""
-        if operation in ("install", "uninstall"):
+        if operation in ("install", "uninstall") and row.custom:
+            ident = row.custom
+            confirm = Gtk.MessageDialog(transient_for=dialog, modal=True,
+                message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.OK_CANCEL,
+                text=("¿Retirar la publicación de " if operation == "uninstall" else "¿Publicar ") + row.label + "?",
+                secondary_text="Se utilizará m17n en el directorio de usuario. No se modificarán paquetes del sistema.")
+            accepted = confirm.run() == Gtk.ResponseType.OK
+            confirm.destroy()
+            if not accepted:
+                return
+        elif operation in ("install", "uninstall"):
             remove = operation == "uninstall"
             confirm = Gtk.MessageDialog(transient_for=dialog, modal=True,
                 message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.OK_CANCEL,
@@ -172,25 +198,30 @@ def show(parent=None):
             try:
                 if operation == "deactivate":
                     result = ime.deactivate()
+                elif row and row.custom:
+                    result = {"install": native.publish, "uninstall": native.unpublish,
+                              "activate": native.activate}[operation](row.custom)
                 elif operation == "activate":
                     result = ime.activate(ident)
                 else:
                     result = getattr(packages, operation)(ident)
                 detail = result.message
-            except (ime.IMEError, OSError, ValueError) as exc:
+            except (ime.IMEError, OSError, ValueError, c.PublicationError) as exc:
                 detail = str(exc)
             try:
                 state = packages.catalog()
-            except (ime.IMEError, OSError, ValueError) as exc:
+            except (ime.IMEError, OSError, ValueError, c.PublicationError) as exc:
                 state = ([], str(exc), None)
             GLib.idle_add(finished, state, detail)
 
         def finished(state, detail):
             nonlocal inventory, current, busy
+            previous = selected()
+            keep = (previous.engine, previous.package) if previous else ("", "", "")
             inventory, warning, current = state
             busy = False
             status.set_text(" ".join(filter(None, (detail, warning))))
-            filter_rows()
+            filter_rows(keep=keep)
             if operation in ("activate", "deactivate"):
                 test.grab_focus()
             return False
@@ -200,7 +231,7 @@ def show(parent=None):
     # Update active status after an external GNOME switch without changing the catalog.
     def check_current():
         nonlocal current
-        if not busy and supported and current is not None:
+        if not busy and supported:
             observed = ime.bridge.current_source()
             if observed != current:
                 current = observed

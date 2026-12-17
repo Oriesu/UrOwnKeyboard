@@ -135,6 +135,13 @@ def _last_normal(sources):
 
 
 def activate(engine):
+    if isinstance(engine, str) and engine.startswith("m17n:t:uok-"):
+        from . import composition as c, composition_native as native
+        ident = engine.removeprefix("m17n:t:uok-")
+        try:
+            native.validate_activation(ident)
+        except (c.CompositionError, OSError) as exc:
+            raise IMEError(str(exc)) from exc
     before, current = _ready(engine)
     target = ("ibus", engine)
     if current[0] == "xkb":

@@ -93,9 +93,13 @@ APT configurados. Instalar y desinstalar requieren una decisión explícita y
 autorización del sistema; desactivar restaura la distribución XKB anterior.
 El propio motor gestiona la composición y sus candidatos; UOK no captura
 pulsaciones ni instala motores automáticamente. Los perfiles XKB y los IME
-son fuentes distintas. La escritura efectiva en aplicaciones, Fcitx5 y
-los métodos de composición propios de UOK siguen pendientes de validación
-o implementación.
+son fuentes distintas. Los métodos personalizados permiten crear diccionarios Unicode,
+con candidatos y prioridades, importarlos y exportarlos en JSON, y publicarlos
+en el directorio de usuario mediante m17n (experimental). Desde el catálogo,
+abre «Métodos personalizados…», guarda el diccionario y selecciona su fila
+para publicarlo y activarlo. Requiere ibus-m17n; si IBus no recarga el catálogo,
+vuelve a entrar en la sesión. La escritura efectiva y Fcitx5 siguen pendientes
+de validación o implementación.
 
 ## Documentación
 

@@ -554,6 +554,33 @@ def cmd_restart_indicator(_args):
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise SystemExit(str(exc))
 
+def cmd_composition(args):
+    from uok_backends import composition as c, composition_native as native, ime
+    try:
+        operation = args.custom_operation
+        if operation == "list":
+            for ident in c.list_ids():
+                print(ident)
+        elif operation == "import":
+            print(c.save(c.load(Path(args.file))))
+        else:
+            dictionary = c.get(args.id)
+            if operation == "export":
+                c.export(dictionary, Path(args.file))
+            elif operation == "preview":
+                for rule in c.candidates(dictionary, args.code):
+                    print(f"{rule.output}\t{rule.priority}")
+            elif operation == "validate":
+                multi, prefixes = c.ambiguities(dictionary)
+                print(f"{len(dictionary.rules)} reglas; {len(multi)} secuencias con varios candidatos; {len(prefixes)} prefijos compartidos.")
+            elif operation == "remove":
+                c.remove(dictionary)
+            elif operation in ("publish", "unpublish", "activate"):
+                print(getattr(native, operation)(dictionary.id).message)
+    except (c.CompositionError, c.PublicationError, ime.IMEError, OSError, subprocess.SubprocessError) as exc:
+        raise SystemExit(str(exc))
+
+
 def cmd_ime(args):
     from uok_backends import ime
     try:
@@ -570,7 +597,7 @@ def cmd_ime(args):
             from uok_backends import ime_packages
             rows, warning, current = ime_packages.catalog()
             for row in rows:
-                state = "activo" if row.active else "instalado" if row.installed else "disponible" if row.available else "no confirmado"
+                state = "activo" if row.active else ("publicado" if row.published else "local") if row.custom else "instalado" if row.installed else "disponible" if row.available else "no confirmado"
                 print(f"{row.engine or row.package} — {row.label} ({row.language}) [{state}]"
                       + (f" paquete: {row.package}" if row.package else ""))
             if warning:
@@ -884,6 +911,17 @@ Command-specific help:
         if operation in ("add", "activate", "remove", "install", "uninstall"):
             command.add_argument("engine", help="Exact IBus engine ID or package name (from uok ime catalog)")
         command.set_defaults(func=cmd_ime)
+    custom = operations.add_parser("custom", help="Manage local composition dictionaries")
+    custom_operations = custom.add_subparsers(dest="custom_operation", required=True)
+    for operation in ("list", "import", "export", "preview", "validate", "remove", "publish", "unpublish", "activate"):
+        command = custom_operations.add_parser(operation)
+        if operation not in ("list", "import"):
+            command.add_argument("id")
+        if operation in ("import", "export"):
+            command.add_argument("file")
+        if operation == "preview":
+            command.add_argument("code")
+        command.set_defaults(func=cmd_composition)
     p = sub.add_parser("doctor", help="Diagnose XKB, GNOME, and IBus state")
     scope = p.add_mutually_exclusive_group()
     scope.add_argument("--system-only",action="store_true",help="Only check global XKB registry/keymap health")

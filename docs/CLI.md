@@ -63,6 +63,56 @@ Si IBus no recarga su catálogo, vuelve a entrar en la sesión.
 También se puede seleccionar con `uok activate ibus:ID_DEL_MOTOR`. El gestor
 gráfico se abre desde el editor o indicador y contiene un campo de prueba.
 
+### Métodos personalizados
+
+Abre «Métodos personalizados…» en el gestor IME. Las reglas contienen
+secuencia (1–32 letras ASCII minúsculas), resultado Unicode y prioridad
+entera (0–1 000 000, mayor primero). Se permiten varios candidatos por
+secuencia y prefijos compartidos; se rechazan duplicados equivalentes en NFC.
+El formato JSON versión 1 es portable y no admite código ejecutable:
+
+```json
+{
+  "version": 1,
+  "id": "simbolos",
+  "name": "Símbolos y expresiones",
+  "rules": [
+    {"code": "ni", "output": "你", "priority": 10},
+    {"code": "ni", "output": "尼", "priority": 5},
+    {"code": "pi", "output": "π", "priority": 10}
+  ]
+}
+```
+
+```bash
+uok ime custom import simbolos.json
+uok ime custom list
+uok ime custom validate simbolos
+uok ime custom preview simbolos ni
+uok ime custom export simbolos copia.json
+uok ime install ibus-m17n
+uok ime custom publish simbolos
+uok ime custom activate simbolos
+uok ime deactivate
+uok ime custom unpublish simbolos
+uok ime custom remove simbolos
+```
+
+El catálogo principal contiene los diccionarios personalizados locales:
+Publicar / Retirar publicación gestionan los archivos m17n sin sudo y
+Activar / Desactivar seleccionan la fuente nativa. El motor debe anunciar
+el identificador exacto antes de activarlo. La publicación genera únicamente
+un archivo MIM y una entrada identificada en el registro m17n del usuario,
+validando el método mediante libm17n en un directorio temporal. No arranca
+un motor propio ni reinicia IBus; si falta el método en el catálogo, cierra
+sesión y vuelve a entrar. Teclea la secuencia seguida de espacio para abrir
+candidatos, usa flechas arriba/abajo y confirma con Enter o espacio; Escape
+cancela. El flujo nativo se considera experimental hasta comprobarlo en
+una sesión GNOME real. Para republicar cambios, desactiva y retira primero
+la publicación; desinstalar ibus-m17n está bloqueado mientras queden
+diccionarios UOK publicados. Eliminar un diccionario local exige retirar su
+publicación previamente. No se modifican diccionarios ajenos ni archivos del sistema.
+
 ## Crear y activar un perfil
 
 ```bash

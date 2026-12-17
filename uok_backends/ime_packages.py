@@ -57,6 +57,8 @@ class Row:
     configured: bool
     active: bool
     ready: bool
+    custom: str = ""
+    published: bool = False
 
 
 def _run(args, timeout=8):
@@ -160,13 +162,37 @@ def catalog():
         package = owner.get(engine.id, "")
         if package:
             shown.add(package)
-        result.append(Row(engine.id, package, engine.label, engine.language, installed,
+        result.append(Row(engine.id, package, engine.label, engine.language,
+                          installed or bool(package and packages[package].installed),
                           bool(package and packages[package].available), configured,
                           current == ("ibus", engine.id), installed))
     for package in packages.values():
         if package.name not in shown:
             result.append(Row("", package.name, package.label, package.language, package.installed,
                               package.available, False, False, False))
+    from . import composition as c, composition_native as native
+    try:
+        local_ids = c.list_ids()
+        for ident in local_ids:
+            try:
+                dictionary = c.get(ident)
+                published = native.publication(ident)
+                engine = native.engine_id(ident)
+                live = next((row for row in result if row.engine == engine), None)
+                if live:
+                    result.remove(live)
+                ready = bool(published and live and live.ready and
+                             native._owned(ident)[0] == native.compile_mim(dictionary))
+                result.append(Row(engine, "", dictionary.name, "Personalizado", published, True,
+                                  bool(live and live.configured), current == ("ibus", engine),
+                                  ready, ident, published))
+            except (c.CompositionError, OSError) as exc:
+                warning = "; ".join(filter(None, (warning, str(exc))))
+        # A stale engine can remain in the native cache after unpublication.
+        result = [row for row in result if row.custom or not row.engine.startswith("m17n:t:uok-")
+                  or row.configured]
+    except (c.CompositionError, OSError) as exc:
+        warning = "; ".join(filter(None, (warning, str(exc))))
     return sorted(result, key=lambda row: (row.language.casefold(), row.label.casefold(), row.package)), warning, current
 
 
@@ -201,6 +227,13 @@ def uninstall(package):
         raise ime.IMEError("Paquete no instalado o gestor de paquetes no disponible.")
     if not ime.is_gnome_wayland():
         raise ime.IMEError("Retirada protegida disponible por ahora en GNOME Wayland.")
+    if package == "ibus-m17n":
+        from . import composition as c, composition_native as native
+        try:
+            if any(native.publication(ident) for ident in c.list_ids()):
+                raise ime.IMEError("Retira primero los métodos personalizados publicados mediante m17n.")
+        except (c.CompositionError, OSError) as exc:
+            raise ime.IMEError(str(exc)) from exc
     sources = ime.system.strict_gnome_sources()
     current = ime.bridge.current_source()
     if sources is None or current not in sources or current[0] != "xkb":

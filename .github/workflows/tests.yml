@@ -26,7 +26,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates python3 python3-gi \
             gir1.2-gtk-3.0 x11-xkb-utils xkb-data libxkbcommon-tools \
-            xvfb xauth nodejs util-linux
+            xvfb xauth nodejs util-linux libm17n-0 m17n-db
       - uses: actions/checkout@v4
       - name: Run tests as an unprivileged user in a virtual X display
         env:
