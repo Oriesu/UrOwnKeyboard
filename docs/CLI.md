@@ -187,6 +187,8 @@ En el editor selecciona una distribución en la barra lateral. Debajo del
 teclado encontrarás sus atajos. «Guardar atajos» actualiza el perfil existente.
 Sobre una fuente del sistema, «Crear copia UOK» guarda una configuración
 nueva con el nombre indicado arriba. La distribución del sistema queda intacta.
+Al cambiar de fuente o cerrar el editor se pide confirmación si hay
+cambios de símbolos o atajos sin guardar; cancelar conserva ambos borradores.
 La CLI admite también `uok import --name N --xkb archivo --shortcuts atajos.json`.
 También puedes abrirla directamente con `uok shortcuts edit ID`. El teclado
 muestra posiciones del mapa XKB, con etiquetas QWERTY orientativas.

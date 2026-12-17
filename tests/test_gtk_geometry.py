@@ -114,3 +114,128 @@ class GtkGeometryTests(unittest.TestCase):
             self.assertEqual(panel.data["rules"], {})
         finally:
             window.destroy()
+
+    def test_editor_panel_and_profile_viewer_share_actual_widgets(self):
+        import importlib.util
+        import tempfile
+        from pathlib import Path
+        from contextlib import ExitStack
+        from uok_backends import layout_preview, profile_store, user_xkb
+        spec = importlib.util.spec_from_file_location("uok_layout_editor_test",
+                     Path(__file__).resolve().parents[1] / "uok-layout-editor.py")
+        editor = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(editor)
+        text = layout_preview.compile_layout("es")
+        hardware = physical_keys.ISO_POSITIONS | {"AE13", "AB11"} | physical_keys.KEYPAD_CODES
+        hardware |= {f"FK{i:02}" for i in range(1, 25)}
+
+        def keys(widget):
+            if hasattr(widget, "uok_position"):
+                return {widget.uok_position: widget}
+            result = {}
+            if isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    for code, key in keys(child).items():
+                        self.assertNotIn(code, result, f"Duplicate widget for {code}")
+                        result[code] = key
+            return result
+
+        with tempfile.TemporaryDirectory() as d, ExitStack() as stack:
+            source = Path(d) / "custom"
+            source.write_text('default xkb_symbols "basic" { include "us(dvorak)" };')
+            profile = {"id": "custom", "name": "Custom", "type": "imported-profile", "xkb_file": str(source)}
+            native = {"section": "Añadidas del sistema", "kind": "system", "source_id": "es",
+                      "include": "es", "label": "Spanish"}
+            owned = {"section": "UOK", "kind": "uok", "source_id": "custom",
+                     "include": "custom", "label": "Custom"}
+            duplicate = dict(native, source_id="uok_custom", include="uok_custom")
+            for obj, name, value in [
+                (editor, "current_symbols_text", text), (editor, "xkb_include_from_current", "es"),
+                (editor, "load_xkb_sources", [native, owned, duplicate]),
+                (editor, "uok_editor_mate_layouts_from_gsettings", []),
+                (editor, "uok_editor_append_mate_system_sources", [native, owned, duplicate]),
+                (physical_keys, "hardware_inventory", (hardware,)),
+                (physical_keys, "session_keycodes", physical_keys.parse_keycodes(text)),
+                (profile_store, "load_profiles", [profile]),
+                (user_xkb, "published_source_id", "uok_custom"),
+                (Gtk, "main_quit", None)]:
+                stack.enter_context(patch.object(obj, name, return_value=value))
+            window = editor.UokLayoutEditor()
+            stack.callback(window.destroy)
+            viewer = editor.build_layout_preview(text, "Spanish")
+            stack.callback(viewer.destroy)
+            viewer.show_all()
+            while Gtk.events_pending():
+                Gtk.main_iteration_do(False)
+            edit_keys = keys(window.keyboard_box)
+            panel_keys = keys(window.shortcut_panel.key_grid)
+            view_keys = keys(viewer.keyboard_box)
+            self.assertEqual(edit_keys.keys(), panel_keys.keys())
+            self.assertEqual(edit_keys.keys(), view_keys.keys())
+            self.assertIn("KP7", edit_keys)
+            self.assertIn("FK12", edit_keys)
+            self.assertNotIn("FK24", edit_keys)
+            self.assertNotIn("AE13", edit_keys)
+            self.assertEqual([r.uok_source_item["source_id"] for r in window.sources_list.get_children()
+                              if hasattr(r, "uok_source_item")], ["custom", "es"])
+            window.zoom.change(-2.5)
+            self.assertIs(keys(window.keyboard_box)["AC01"], edit_keys["AC01"])
+            self.assertEqual(window.shortcut_panel.zoom.percent, 100)
+            viewer.zoom.change(-2.5)
+            self.assertIs(keys(viewer.keyboard_box)["AC01"], view_keys["AC01"])
+            self.assertEqual(viewer.zoom.percent, 97.5)
+            window.keypad_toggle.set_active(False)
+            self.assertNotIn("KP7", keys(window.keyboard_box))
+            self.assertNotIn("KP7", keys(window.shortcut_panel.key_grid))
+            viewer.keypad_toggle.set_active(False)
+            self.assertNotIn("KP7", keys(viewer.keyboard_box))
+            window.changes["AC01"] = ["b", "B", "NoSymbol", "NoSymbol"]
+            with patch.object(editor.shortcut_editor, "message", return_value=False) as ask:
+                window.select_source("custom")
+                self.assertIn("distribución", ask.call_args.args[1])
+                self.assertIn("AC01", window.changes)
+                self.assertIsNone(window.shortcut_profile_id)
+            with patch.object(editor.shortcut_editor, "message", return_value=True):
+                window.select_source("custom")
+            self.assertEqual(window.changes, {})
+            self.assertEqual(window.shortcut_profile_id, "custom")
+            self.assertEqual(window.base_symbols["AC02"][0], "o")
+            self.assertEqual(window.shortcut_panel.original_symbols["AC02"][0], "o")
+            self.assertEqual(keys(window.keyboard_box).keys(), keys(window.shortcut_panel.key_grid).keys())
+            # Render the actual resolved custom profile (not the raw wrapper).
+            with patch.object(user_xkb, "published_source_id", return_value=None):
+                custom_view = editor.build_layout_preview(
+                    layout_preview.compile_profile(profile, published=True), "Custom")
+            stack.callback(custom_view.destroy)
+            custom_view.keypad_toggle.set_active(False)
+            custom_keys = keys(custom_view.keyboard_box)
+            self.assertEqual(custom_keys.keys(), keys(window.keyboard_box).keys())
+            self.assertIn("o", custom_keys["AC02"].get_tooltip_text())
+
+    def test_draft_persists_only_after_explicit_save(self):
+        import tempfile
+        import json
+        from pathlib import Path
+        from uok_backends import shortcut_editor, profile_store
+        original_load = profile_store.load_profiles
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            path = root / "example.json"
+            original = {"id": "example", "name": "Example", "type": "imported-profile"}
+            path.write_text(json.dumps(original))
+            with patch.object(profile_store, "PROFILES", root), \
+                 patch.object(profile_store, "load_profiles", side_effect=lambda: original_load(root)):
+                window = Gtk.Window()
+                panel = shortcut_editor.ShortcutPanel(window, original_load(root)[0],
+                    positions={"AC01"}, functions=[], keypad=False, original_symbols={"AC01": ["a", "A"]})
+                window.add(panel)
+                try:
+                    self.assertTrue(panel.apply("Super+A", "shot-area"))
+                    self.assertTrue(panel.dirty)
+                    self.assertEqual(json.loads(path.read_text()), original)
+                    panel.save()
+                    self.assertFalse(panel.dirty)
+                    self.assertEqual(json.loads(path.read_text())["shortcut_drafts"],
+                                     {"Super+A": "shot-area"})
+                finally:
+                    window.destroy()

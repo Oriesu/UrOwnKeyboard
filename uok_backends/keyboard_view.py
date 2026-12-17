@@ -21,6 +21,7 @@ def new_frame():
 
 def make_key(factory, code, fallback, width, height, zoom):
     btn = factory(code, fallback)
+    btn.uok_position = code  # Stable physical identity independent of the label.
     btn.get_style_context().add_class("uok-keycap")
     # Multi-column keypad keys occupy exactly the same track units.
     pixels = physical_keys.key_width(1) * width + 6 * (width - 1) if code in physical_keys.KEYPAD_CODES else physical_keys.key_width(width)

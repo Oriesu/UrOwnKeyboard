@@ -513,6 +513,7 @@ class UokLayoutEditor(Gtk.Window):
         self.layout_rows = layout_rows(self.positions, physical_keys.row_geometry(self.geometry, self.positions))
         self.include_name = xkb_include_from_current()
         self.changes = {}
+        self.saved_changes = {}
         self.buttons = {}
         self.extra_keys = []
         self.captured_special = set()
@@ -607,7 +608,7 @@ class UokLayoutEditor(Gtk.Window):
         self.shortcut_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.shortcut_panel = None
         self.shortcut_profile_id = None
-        self.connect("delete-event", lambda *_: not self.can_leave_shortcuts())
+        self.connect("delete-event", lambda *_: not self.can_leave_edits())
         right_paned.pack1(scrolled, resize=True, shrink=True)
         right_paned.pack2(self.shortcut_slot, resize=True, shrink=True)
         self.show_shortcuts(None, self.include_name)
@@ -797,7 +798,7 @@ class UokLayoutEditor(Gtk.Window):
         if not parsed:
             self.message("No se pudieron leer las teclas","La fuente se ha cargado, pero no se han encontrado símbolos XKB editables.",Gtk.MessageType.ERROR)
             return
-        if not self.can_leave_shortcuts():
+        if not self.can_leave_edits():
             return False
         self.shortcut_profile_id = profile_id
         self.base_keymap = text
@@ -811,6 +812,7 @@ class UokLayoutEditor(Gtk.Window):
         self.function_key_row = physical_keys.function_row(self.hardware_keys, self.captured_special, symbols=self.base_symbols)
         self.include_name = include
         self.changes.clear()
+        self.saved_changes.clear()
         self.buttons.clear()
         self.show_shortcuts(profile_id, item.get("label") or include)
         self.base_label.set_text(f"Base: {self.include_name}")
@@ -1048,9 +1050,15 @@ class UokLayoutEditor(Gtk.Window):
             Path(filename).write_text(content, encoding="utf-8")
             self.message("XKB exportado", filename)
 
-    def can_leave_shortcuts(self):
-        return (not self.shortcut_panel or not self.shortcut_panel.dirty or
-                shortcut_editor.message(self, "¿Descartar los cambios de atajos sin guardar?", True, "Descartar"))
+    def can_leave_edits(self):
+        pending = []
+        if self.changes != self.saved_changes:
+            pending.append("distribución")
+        if self.shortcut_panel and self.shortcut_panel.dirty:
+            pending.append("atajos")
+        return (not pending or shortcut_editor.message(
+            self, "¿Descartar los cambios sin guardar de " + " y ".join(pending) + "?",
+            True, "Descartar"))
 
     def show_shortcuts(self, profile_id, name):
         for child in self.shortcut_slot.get_children():
@@ -1095,6 +1103,10 @@ class UokLayoutEditor(Gtk.Window):
         finally:
             import shutil
             shutil.rmtree(temp_dir)
+        if result.returncode == 0:
+            # The imported symbol changes have already been saved. Do not
+            # prompt to discard them when selecting the newly created profile.
+            self.saved_changes = {code: list(values) for code, values in self.changes.items()}
         if result.returncode == 0 and "--print-id" in cmd:
             created = result.stdout.strip()
             panel.original = shortcut_editor.b.decode(panel.data)
@@ -1143,6 +1155,14 @@ def show_layout_preview(profile_id=None, source=None):
     else:
         text = layout_preview.compile_layout(source)
         title = source
+    window = build_layout_preview(text, title)
+    window.connect("destroy", Gtk.main_quit)
+    window.show_all()
+    Gtk.main()
+
+
+def build_layout_preview(text, title):
+    """Build the real preview widgets without starting a nested GTK loop."""
     symbols = parse_key_symbols(text)
     if not symbols:
         raise ValueError("No XKB symbols found")
@@ -1155,7 +1175,6 @@ def show_layout_preview(profile_id=None, source=None):
     window = Gtk.Window(title=title + " · UrOwnKeyboard")
     window.set_default_size(1100, 620)
     window.maximize()
-    window.connect("destroy", Gtk.main_quit)
     outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
     window.add(outer)
     toolbar = Gtk.Box(spacing=8)
@@ -1194,8 +1213,10 @@ def show_layout_preview(profile_id=None, source=None):
     zoom.bind(scroll)
     pad_toggle.connect("toggled", lambda _: draw())
     draw()
-    window.show_all()
-    Gtk.main()
+    window.keyboard_box = canvas
+    window.zoom = zoom
+    window.keypad_toggle = pad_toggle
+    return window
 
 
 def main():
