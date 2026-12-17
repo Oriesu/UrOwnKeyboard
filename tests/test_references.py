@@ -61,7 +61,8 @@ class ReferencesTests(unittest.TestCase):
         for ref in ("qwerty", "qwertz", "azerty", "es", "us+dvorak", "ru", "gr",
                     "fr+bepo", "jp", "ara", "il", "in", "th", "ua",
                     "ru+phonetic", "gb+extd", "latam", "br", "es+cat", "es+nodeadkeys",
-                    "us+colemak", "de+neo"):
+                    "us+colemak", "de+neo", "us+intl", "it", "pt", "pl", "cz",
+                    "tr", "se", "hu", "ca+multix", "de+nodeadkeys"):
             if ref not in references.catalogue():
                 continue
             with self.subTest(reference=ref):

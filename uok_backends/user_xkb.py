@@ -571,7 +571,7 @@ def publication_exists(profile):
         raise PublicationError("Cannot inspect user XKB registry") from exc
 
 
-def unpublish(profile, configured_sources):
+def unpublish(profile, configured_sources, *, guard=None):
     probe = is_shortcut_probe(profile)
     sid = source_id(profile)
     if configured_sources is None:
@@ -587,6 +587,8 @@ def unpublish(profile, configured_sources):
         probe = probe or len(entries.get(sid, ())) == 3
         if probe:
             _verify_shared(root, entries)
+        if guard is not None:
+            guard(entries)
         if sid not in entries:
             return sid
         old_rules = _shared_rules(entries) if probe else None

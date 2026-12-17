@@ -23,9 +23,39 @@ La utilidad instalada es `uok` (también puedes ejecutar `python3 ./uok` desde e
 | `uok restore` | Vuelve a aplicar el perfil UOK guardado; sin perfil propio, deja la fuente sin cambios. **No reconstruye automáticamente los ajustes previos del escritorio.** |
 | `uok editor` | Abre el editor visual GTK en una sesión gráfica. |
 | `uok cleanup-wayland --dry-run` | Diagnostica registros XKB marcados por UOK sin perfil asociado. La ejecución destructiva está bloqueada en esta rama. |
-| `uok doctor [--system-only | --hardware] [--no-fail]` | Diagnostica el registro XKB, compilación, sesión, GNOME e IBus. |
+| `uok unpublish-orphan ID` | Retira exclusivamente una publicación local intacta y sin perfil ni fuente GNOME, por ID exacto. |
+| `uok doctor [--system-only / --hardware / --profiles] [--no-fail]` | Diagnostica el registro XKB, compilación, sesión, GNOME e IBus. |
 
 
+
+## Diagnóstico de perfiles y publicaciones
+
+```bash
+uok doctor --profiles
+```
+
+Distingue perfiles locales, publicaciones intactas, configuradas, registros
+duplicados o ilegibles, originales ausentes, publicaciones dañadas y huérfanas.
+Los archivos sin registro verificable se conservan; el prefijo `uok_` no demuestra
+propiedad. El diagnóstico no modifica XKB ni las fuentes nativas; devuelve 2
+si detecta anomalías o no puede verificar el estado (salvo `--no-fail`).
+
+En GNOME Wayland, para retirar una publicación huérfana intacta previamente
+diagnosticada, selecciona escritura normal y retira su fuente de GNOME si
+todavía figura allí. Luego usa su ID de publicación completo:
+
+```bash
+uok unpublish-orphan uok_ID
+```
+
+No elimina perfiles ni toca registros globales. Se bloquea si existe algún
+registro de perfil ilegible, si el ID tiene perfil, si GNOME no confirma
+que la fuente está ausente o si los archivos no coinciden con el registro.
+Los sondeos experimentales quedan fuera de esta operación. Si la publicación
+está dañada, conserva los archivos para recuperación manual. Si el perfil
+sigue existiendo y su publicación es válida o está ausente, usa `uok publish ID`
+para republicar. `cleanup-wayland --dry-run` continúa exclusivamente como
+diagnóstico de registros globales heredados.
 
 ## Métodos de entrada (IME)
 

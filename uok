@@ -22,7 +22,7 @@ from uok_backends.system_xkb_install import (
     system_xkb_root,
     SYSTEM_XKB_WRITE_BLOCKED,
 )
-from uok_backends import system_sources, user_xkb, profile_inventory, gnome_wayland, profile_removal, state_probe
+from uok_backends import system_sources, user_xkb, profile_inventory, gnome_wayland, profile_removal, state_probe, profile_health
 from uok_backends.source_utils import source_id_to_include
 
 HOME = Path.home()
@@ -678,7 +678,30 @@ def _uok_compile_layout(layout):
         return ["xkbcli", "compile-keymap", "--layout", base]
     return ["xkbcli", "compile-keymap", "--layout", layout]
 
+def cmd_unpublish_orphan(args):
+    try:
+        sid = profile_health.unpublish_orphan(PROFILES, args.source)
+    except (user_xkb.PublicationError, OSError) as exc:
+        raise SystemExit(str(exc))
+    print("Verified orphan publication removed: " + sid)
+
+
+def cmd_profile_health(args):
+    from uok_backends.system_xkb_install import strict_gnome_sources
+    rows = profile_health.audit(PROFILES, strict_gnome_sources() if is_gnome_wayland() else None)
+    if not rows:
+        print("No UOK profile or publication found.")
+    for sid, state, detail in rows:
+        print(f"{sid}: {state} — {detail}")
+    if any(state not in {"configured", "published", "local-only"} for _, state, _ in rows):
+        print("Nothing was changed. Review the reported states before recovery.")
+        if not args.no_fail:
+            raise SystemExit(2)
+
+
 def cmd_doctor(args):
+    if getattr(args, "profiles", False):
+        return cmd_profile_health(args)
     if getattr(args, "hardware", False):
         from uok_backends import physical_keys
         print(physical_keys.hardware_report())
@@ -870,6 +893,9 @@ Command-specific help:
     p = sub.add_parser("cleanup-wayland", help="Diagnose explicitly marked orphan UOK XKB layouts (read-only)")
     p.add_argument("--dry-run", action="store_true", help="Report marked orphan layouts without changing anything")
     p.set_defaults(func=cmd_cleanup_wayland)
+    p = sub.add_parser("unpublish-orphan", help="Remove an intact, detached user XKB orphan by exact source ID")
+    p.add_argument("source", help="Exact published source ID, e.g. uok_example")
+    p.set_defaults(func=cmd_unpublish_orphan)
     p = sub.add_parser("current", help="Show the registered active configuration")
     p.set_defaults(func=cmd_current)
     p = sub.add_parser("report", help="Show the full read-only configuration report")
@@ -903,6 +929,7 @@ Command-specific help:
     p = sub.add_parser("doctor", help="Diagnose XKB, GNOME, and IBus state")
     scope = p.add_mutually_exclusive_group()
     scope.add_argument("--system-only",action="store_true",help="Only check global XKB registry/keymap health")
+    scope.add_argument("--profiles", action="store_true", help="Audit local profiles and user XKB publications without changing them")
     scope.add_argument("--hardware",action="store_true",help="Read advertised keyboard capabilities without device identifiers or input events")
     p.add_argument("--no-fail",action="store_true",help="Print problems but return success")
     p.set_defaults(func=cmd_doctor)
