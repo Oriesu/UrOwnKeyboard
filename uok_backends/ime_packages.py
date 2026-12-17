@@ -60,6 +60,32 @@ class Row:
     custom: str = ""
     published: bool = False
 
+    @property
+    def present(self):
+        """Local installation/publication, independent of activation."""
+        return self.published if self.custom else self.installed
+
+
+def display_state(row, current, real_engine):
+    """Accessible text plus a theme-native symbol; never infer installation from selection."""
+    if row.engine and current == ("ibus", row.engine):
+        if real_engine == row.engine:
+            if row.present:
+                return "Activo", "media-playback-start-symbolic"
+            return "Activo · instalación no confirmada", "dialog-warning-symbolic"
+        return "Seleccionado · IBus no confirmado", "dialog-warning-symbolic"
+    if row.custom:
+        if row.published:
+            return ("Publicado" if row.ready else "Publicado · pendiente de IBus o cambios",
+                    "emblem-ok-symbolic")
+        return "Diccionario local", ""
+    if row.installed:
+        return ("Instalado" if row.ready else "Instalado · pendiente de IBus",
+                "emblem-ok-symbolic")
+    if row.configured:
+        return "Configurado · no disponible", "dialog-warning-symbolic"
+    return "Disponible para instalar" if row.available else "No disponible", ""
+
 
 def _run(args, timeout=8):
     try:

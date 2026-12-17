@@ -69,6 +69,9 @@ seguido de `uok ime list` y la activación del identificador exacto. Si IBus
 o GNOME no confirman la recarga, cierra sesión y vuelve a entrar.
 También se puede seleccionar con `uok activate ibus:ID_DEL_MOTOR`. El gestor
 gráfico se abre desde el editor o indicador y contiene un campo de prueba.
+Los métodos instalados o publicados se distinguen con nombre en negrita
+y un icono de estado; «Solo instalados» filtra el catálogo sin alterar su
+contenido ni la selección activa del sistema.
 
 En GNOME Shell 50, UOK conserva la distribución XKB de escritura normal
 al activar un IME, y permite cambiarla mediante UOK sin desactivar el motor.

@@ -10,6 +10,31 @@ class PackageTests(unittest.TestCase):
         self.installed = pk.Package("ibus-mozc", "Mozc", "Japanese", True, True)
         self.pinyin = pk.Package("ibus-libpinyin", "Pinyin", "Chinese", True, True)
 
+    def test_installed_visual_state_distinguishes_pending_and_active(self):
+        from dataclasses import replace
+        row = pk.Row("anthy", "ibus-anthy", "Anthy", "Japanese", True, True, False, False, False)
+        self.assertTrue(row.present)
+        self.assertEqual(pk.display_state(row, None, None),
+                         ("Instalado · pendiente de IBus", "emblem-ok-symbolic"))
+        ready = replace(row, ready=True)
+        self.assertEqual(pk.display_state(ready, None, None), ("Instalado", "emblem-ok-symbolic"))
+        self.assertEqual(pk.display_state(ready, ("ibus", "anthy"), "anthy"),
+                         ("Activo", "media-playback-start-symbolic"))
+        self.assertEqual(pk.display_state(ready, ("ibus", "anthy"), "xkb:es::spa")[1],
+                         "dialog-warning-symbolic")
+        available = replace(row, engine="", installed=False)
+        self.assertFalse(available.present)
+        self.assertEqual(pk.display_state(available, None, None), ("Disponible para instalar", ""))
+
+    def test_custom_visual_state_distinguishes_local_and_published(self):
+        from dataclasses import replace
+        local = pk.Row("m17n:t:uok-test", "", "Test", "Personalizado", False, True, False, False, False, "test")
+        self.assertFalse(local.present)
+        self.assertEqual(pk.display_state(local, None, None), ("Diccionario local", ""))
+        published = replace(local, published=True, ready=True)
+        self.assertTrue(published.present)
+        self.assertEqual(pk.display_state(published, None, None), ("Publicado", "emblem-ok-symbolic"))
+
     def test_catalog_search_filters_non_engines_and_verifies_installed(self):
         search = subprocess.CompletedProcess([], 0, "ibus-mozc - Mozc\nibus-table-cangjie3 - Cangjie3\nibus-table - framework\nibus-mozc-dbgsym - debug\n", "")
         dpkg = subprocess.CompletedProcess([], 0, "ibus-mozc:amd64\tinstalled\nibus-table-cangjie3\tconfig-files\n", "")

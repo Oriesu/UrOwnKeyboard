@@ -126,12 +126,26 @@ def show(parent=None):
     box.set_spacing(8)
     box.set_border_width(12)
     search = Gtk.SearchEntry(placeholder_text="Buscar idioma, método o paquete…")
-    box.pack_start(search, False, False, 0)
-    # Columns: language, name, engine/package, state, stable row index.
-    model = Gtk.ListStore(str, str, str, str, int)
+    search_row = Gtk.Box(spacing=8)
+    search_row.pack_start(search, True, True, 0)
+    installed_only = Gtk.CheckButton(label="Solo instalados")
+    installed_only.set_tooltip_text("Mostrar métodos instalados y diccionarios personalizados publicados")
+    search_row.pack_end(installed_only, False, False, 0)
+    box.pack_start(search_row, False, False, 0)
+    # Columns: language, name, engine/package, state, stable row index, icon, name weight.
+    model = Gtk.ListStore(str, str, str, str, int, str, int)
     view = Gtk.TreeView(model=model)
     for title, column in (("Idioma", 0), ("Método", 1), ("Estado", 3), ("Identificador / paquete", 2)):
-        col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=column)
+        col = Gtk.TreeViewColumn(title)
+        if column == 3:
+            icon = Gtk.CellRendererPixbuf()
+            col.pack_start(icon, False)
+            col.add_attribute(icon, "icon-name", 5)
+        renderer = Gtk.CellRendererText()
+        col.pack_start(renderer, True)
+        col.add_attribute(renderer, "text", column)
+        if column == 1:
+            col.add_attribute(renderer, "weight", 6)
         col.set_resizable(True)
         view.append_column(col)
     scroll = Gtk.ScrolledWindow()
@@ -248,17 +262,11 @@ def show(parent=None):
             text = _search_text(row)
             if not all(word in text for word in query):
                 continue
-            if row.engine and current == ("ibus", row.engine):
-                state = "Activo" if real_engine == row.engine else "Seleccionado · IBus no confirmado"
-            elif row.custom:
-                state = "Publicado" if row.ready else "Publicado · pendiente de IBus o cambios" if row.published else "Diccionario local"
-            elif row.installed:
-                state = "Instalado" if row.ready else "Pendiente de IBus"
-            elif row.configured:
-                state = "Configurado · no disponible"
-            else:
-                state = "Disponible para instalar"
-            it = model.append((row.language, row.label, row.engine or row.package, state, index))
+            if installed_only.get_active() and not row.present:
+                continue
+            state, icon = packages.display_state(row, current, real_engine)
+            it = model.append((row.language, row.label, row.engine or row.package,
+                               state, index, icon or None, 700 if row.present else 400))
             if keep == (row.engine, row.package):
                 view.get_selection().select_iter(it)
         # Packages initially have no engine ID; preserve selection when a
@@ -418,6 +426,7 @@ def show(parent=None):
         button.connect("clicked", perform, operation)
     view.get_selection().connect("changed", sensitivity)
     search.connect("search-changed", filter_rows)
+    installed_only.connect("toggled", filter_rows)
     refresh_button.connect("clicked", reload)
     dialog.connect("delete-event", lambda *_: busy)
     dialog.show_all()
