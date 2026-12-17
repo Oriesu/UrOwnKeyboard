@@ -162,3 +162,13 @@ class LayoutPreviewTests(unittest.TestCase):
             profiles.mostrar_configuracion_completa(None)
         show.assert_called_once_with("Full configuration", "report")
         view.assert_called_once_with(None)
+
+    @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp unavailable")
+    def test_jis_missing_reference_position_displays_original(self):
+        text = layout_preview.compile_layout("jp")
+        data = {"version": 2, "reference": "qwerty", "rules": {}}
+        result = layout_preview.shortcut_previews(data, text, {"AE13": "AE13"},
+                        layout_preview.parse_symbols(text), ["ctrl"])["AE13"]
+        self.assertEqual(result["original"], "backslash")
+        self.assertEqual(result["output"], "backslash")
+        self.assertEqual(result["kind"], "fallback")

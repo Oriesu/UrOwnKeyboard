@@ -62,6 +62,26 @@ def samples(ref, state):
         return {key: km.sample(key, state, logical_lock=True) for key in supported_positions()}
 
 
+@lru_cache(maxsize=64)
+def missing_positions(ref):
+    """Positions absent in every ordinary modifier state of the reference.
+
+    A deliberate NoSymbol at an individual level is not a missing key.
+    AltGr never activates our external shortcut groups.
+    """
+    from .shortcut_layers import STATES
+    from .physical_keys import supported_positions
+    missing = set(supported_positions())
+    for state in STATES:
+        if state[-1]:
+            continue
+        missing.intersection_update(key for key, sample in samples(ref, state).items()
+                                    if sample[0] == "NoSymbol")
+        if not missing:
+            break
+    return frozenset(missing)
+
+
 @lru_cache(maxsize=32)
 def letters(ref, shifted):
     from .profile_shortcuts import PHYSICAL

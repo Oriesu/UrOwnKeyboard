@@ -150,7 +150,32 @@ def shared_rules(ids):
             "".join(f"  {sid} = +{sid}(basic)\n" for sid in sorted(ids))).encode()
 
 
-def conditional(config, keys, sid):
+def original_fallbacks(config, groups, original):
+    """Read the actual original map for absent positions with shared overrides."""
+    ref = config["reference"]
+    if ref == "original":
+        return {}
+    keys = set(shared_keys(groups)) & model.references.missing_positions(ref)
+    if not keys:
+        return {}
+    if original is None:
+        raise ValueError("El mapa original es necesario para conservar posiciones ausentes de la referencia.")
+    from . import layout_preview
+    with tempfile.TemporaryDirectory(prefix="uok-reference-base-") as directory:
+        path = Path(directory) / "original"
+        path.write_text(original, encoding="utf-8")
+        text = layout_preview.compile_layout("original", original=path)
+        with xkb.Keymap(text.encode()) as km:
+            return {(key, state): km.sample(key, state) for key in keys for state in xkb.STATES}
+
+
+def reference_sample(ref, key, state, fallback):
+    if key in model.references.missing_positions(ref):
+        return fallback(key, state)
+    return model.references.samples(ref, state)[key]
+
+
+def conditional(config, keys, sid, base):
     overrides = {(tuple(e["trigger"]["modifiers"]), e["trigger"]["key"]):
                  target_key(e["action"]["key"]) for e in config["bindings"]}
     declarations = {}
@@ -164,7 +189,8 @@ def conditional(config, keys, sid):
             if target is not None:
                 table[state] = target_sample(target, state)
             else:
-                table[state] = model.references.samples(config["reference"], state[:-1] + (False,))[key]
+                table[state] = reference_sample(config["reference"], key, state[:-1] + (False,),
+                                                lambda k, s: base[(k, s)])
 
         declarations[key], definition = xkb.emit_key(
             key, table, real_mods=True, prefix="UOK_SC_" + hashlib.sha256(sid.encode()).hexdigest()[:16] + "_")
@@ -172,7 +198,7 @@ def conditional(config, keys, sid):
     return declarations, ("\n".join(types) + "\n};\n").encode()
 
 
-def isolated_reference_groups(config, groups, sid):
+def isolated_reference_groups(config, groups, sid, base):
     """Keep the original modifier topology for references with nonstandard CAPS.
 
     Including Neo/Colemak verbatim can change the physical Caps key or
@@ -190,6 +216,10 @@ def isolated_reference_groups(config, groups, sid):
         row = dict(pairs)
         declarations[index] = {}
         for key in sorted(physical_keys.supported_positions()):
+            if key in model.references.missing_positions(ref) and key not in row:
+                # The variant includes the original source; inherit its type
+                # and symbols rather than replacing an absent key by NoSymbol.
+                continue
             table = {}
             for state in xkb.STATES:
                 shift, lock, ctrl, alt, super_, altgr = state
@@ -198,7 +228,8 @@ def isolated_reference_groups(config, groups, sid):
                 if key in row and target is None:
                     target = overrides.get((mods, key))
                 table[state] = (target_sample(target, state) if target is not None
-                                else model.references.samples(ref, state[:-1] + (False,))[key])
+                                else reference_sample(ref, key, state[:-1] + (False,),
+                                                      lambda k, s: base[(k, s)]))
                 # AltGr never activates these groups; use a valid ordinary
                 # reference state instead of introducing additional levels.
             declaration, definition = xkb.emit_key(
@@ -208,15 +239,16 @@ def isolated_reference_groups(config, groups, sid):
     return declarations, ("\n".join(types) + "\n};\n").encode()
 
 
-def publication_types(config, sid):
+def publication_types(config, sid, original=None):
     if not config:
         return None
     data, groups, _ = plan(config)
-    isolated = isolated_reference_groups(data, groups, sid)
+    base = original_fallbacks(data, groups, original)
+    isolated = isolated_reference_groups(data, groups, sid, base)
     if isolated:
         return isolated[1]
     keys = shared_keys(groups)
-    return conditional(data, keys, sid)[1] if keys else None
+    return conditional(data, keys, sid, base)[1] if keys else None
 
 
 def build(original, data, verify=True, *, sid=SID, variant_prefix="uok_shortcuts"):
@@ -231,8 +263,9 @@ def build(original, data, verify=True, *, sid=SID, variant_prefix="uok_shortcuts
     keys = shared_keys(groups)
     if keys and sid == SID:
         raise ValueError("Usa un perfil normal para los grupos compartidos")
-    isolated = isolated_reference_groups(config, groups, sid)
-    declarations = conditional(config, keys, sid)[0] if keys and not isolated else {}
+    base = original_fallbacks(config, groups, original)
+    isolated = isolated_reference_groups(config, groups, sid, base)
+    declarations = conditional(config, keys, sid, base)[0] if keys and not isolated else {}
     compiled = original.rstrip() + "\n"
     descriptions = []
     for index, (ref, overrides) in enumerate(groups, 1):
@@ -266,7 +299,7 @@ def build(original, data, verify=True, *, sid=SID, variant_prefix="uok_shortcuts
 
 
 def verify_map(symbols, config, manifest, *, sid=SID, live=False):
-    types = publication_types(config, sid)
+    types = publication_types(config, sid, symbols)
     with tempfile.TemporaryDirectory(prefix="uok-manual-") as directory:
         root = Path(directory)
         (root / "symbols").mkdir()
@@ -367,7 +400,7 @@ def verify_shared(km, config, manifest):
         for key in keys:
             target = expected.get((mask, key))
             sample = (target_sample(target, state) if target is not None else
-                      model.references.samples(config["reference"], state)[key])
+                      reference_sample(config["reference"], key, state, lambda k, s: km.sample(k, s, 0)))
             actual = km.sample(key, state, group)
             if actual != sample:
                 lock_note = " + Caps Lock" if lock else ""
@@ -390,15 +423,16 @@ def verify_reference(km, config, manifest):
         group = manifest["states"][mask]
         if not group:
             continue
-        samples = model.references.samples(config["reference"], state)
         for key in physical_keys.supported_positions():
             if (mask, key) in overridden:
                 continue
-            if km.sample(key, state, group) != samples[key]:
+            expected = reference_sample(config["reference"], key, state, lambda k, s: km.sample(k, s, 0))
+            actual = km.sample(key, state, group)
+            if actual != expected:
                 lock_note = " + Caps Lock" if lock else ""
                 raise ValueError(f"Referencia {config['reference']}, {mask}{lock_note}, tecla {key}: "
                                  f"la referencia altera el símbolo o los modificadores "
-                                 f"(esperado {samples[key]}, obtenido {km.sample(key, state, group)}). "
+                                 f"(esperado {expected}, obtenido {actual}). "
                                  "La publicación no es segura.")
 
 
@@ -413,9 +447,11 @@ def plan_token(original, config, sid):
     # names, leaving unaffected (non-shared) tokens intact.
     _, groups, _ = plan(config)
     if groups and config["reference"] != "original" and model.references.nonstandard_caps(config["reference"]):
-        encoded = "reference-isolated-lock-v4:" + encoded
+        encoded = "reference-isolated-fallback-v5:" + encoded
     elif shared_keys(groups):
-        encoded = "reference-levels-v3:" + encoded
+        missing = model.references.missing_positions(config["reference"])
+        encoded = ("reference-fallback-v4:" if missing.intersection(shared_keys(groups))
+                   else "reference-levels-v3:") + encoded
     return hashlib.sha256((sid + "\0" + encoded + "\0" + original).encode("utf-8")).hexdigest()
 
 

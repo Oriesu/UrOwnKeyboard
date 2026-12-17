@@ -442,7 +442,7 @@ class ShortcutPanel(Gtk.Box):
                         if preview["original_verified"] else
                         "Nivel nominal original (no verificado): " + (original or "no disponible"))
             if preview["kind"] != "original":
-                kind = {"reference": "Referencia XKB simulada", "remap": "Remapeo previsto",
+                kind = {"reference": "Referencia XKB simulada", "fallback": "Posición ausente en la referencia; se conserva el original", "remap": "Remapeo previsto",
                         "draft": "Simulación local", "unverified": "Salida no verificada"}[preview["kind"]]
                 tooltip += "\n" + kind + ": " + (output or "no disponible")
             if name in self.function_codes:

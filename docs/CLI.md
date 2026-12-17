@@ -238,7 +238,13 @@ los 64 estados de modificadores y con/sin NumLock para el teclado numérico:
 no se permite alterar la escritura original, AltGr, el teclado numérico
 o las funciones del grupo original. Las referencias externas pueden tener
 símbolos numéricos distintos mientras está activa una capa de atajos.
-Las publicaciones antiguas de Colemak y Neo requieren regeneración.
+Si una posición alfanumérica no tiene símbolo en ningún estado ordinario
+de la referencia externa (por ejemplo AE13 o AB11 de JIS en QWERTY),
+se conserva el símbolo y los modificadores del mapa original, incluso
+en grupos compartidos con remapeos manuales. Un nivel individual sin
+símbolo no activa esta sustitución. La previsualización identifica la
+posición ausente. Las publicaciones antiguas de Colemak y Neo y las de
+grupos compartidos que asignan esas posiciones requieren regeneración.
 La validación de una sesión y un dispositivo real sigue siendo necesaria.
 Para auditar los mapas instalados sin publicar nada:
 `python3 -m uok_backends.references --all-states` (opcionalmente

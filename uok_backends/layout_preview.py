@@ -142,7 +142,10 @@ def shortcut_previews(data, text, key_names, symbols, modifiers, *,
                     output, kind = None, "unverified"
         elif reference_active and code in physical_keys.supported_positions():
             if code in reference:
-                output, kind = reference[code], "reference"
+                if code in b.model.references.missing_positions(ref):
+                    output, kind = base, "fallback"
+                else:
+                    output, kind = reference[code], "reference"
             else:
                 output = automatic.split("+")[-1] if automatic else None
                 kind = "unverified"

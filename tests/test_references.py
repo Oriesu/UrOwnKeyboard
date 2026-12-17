@@ -207,3 +207,64 @@ class ReferencesTests(unittest.TestCase):
         compiler.verify_original(Original(), Original())
         with self.assertRaisesRegex(ValueError, "KPDL.*Num Lock=True"):
             compiler.verify_original(Changed(), Original())
+
+    @unittest.skipUnless("jp" in references.catalogue(), "no Japanese reference")
+    def test_jis_original_retains_positions_absent_in_reference(self):
+        original = 'default xkb_symbols "basic" { include "jp" };'
+        exercised = 0
+        for ref in ("qwerty", "es", "de+neo"):
+            if ref not in references.catalogue():
+                continue
+            with self.subTest(reference=ref):
+                if not {"AE13", "AB11"} <= references.missing_positions(ref):
+                    continue
+                exercised += 1
+                cfg, drafts = b.project({"version": 2, "reference": ref, "rules": {
+                    "Ctrl+H": "Ctrl+Z", "Ctrl+Shift+H": "Ctrl+Shift+Z", "Alt+AE13": "Alt+minus"}})
+                self.assertFalse(drafts)
+                symbols, manifest, _ = compiler.build(original, cfg, False, sid="uok_test")
+                types = compiler.publication_types(cfg, "uok_test", original)
+                with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {"XKB_CONFIG_EXTRA_PATH": d}):
+                    root = Path(d)
+                    (root / "types").mkdir()
+                    (root / "symbols").mkdir()
+                    (root / "types/uok_test").write_bytes(types)
+                    (root / "symbols/uok_test").write_text(symbols)
+                    source = (b'xkb_keymap { xkb_keycodes { include "evdev+aliases(qwerty)" }; '
+                              b'xkb_types { include "complete+uok_test(basic)" }; '
+                              b'xkb_compatibility { include "complete" }; '
+                              b'xkb_symbols { include "pc+uok_test+uok_test(uok_shortcuts_1):2+'
+                              b'uok_test(uok_shortcuts_2):3+es:4+inet(evdev)" }; };')
+                    with compiler.xkb.Keymap(source) as km:
+                        compiler.verify_shared(km, cfg, manifest)
+                        compiler.verify_reference(km, cfg, manifest)
+                        ctrl = (False, False, True, False, False, False)
+                        alt = (False, False, False, True, False, False)
+                        super_ = (False, False, False, False, True, False)
+                        self.assertEqual(km.sample("AE13", alt, manifest["states"]["alt"])[0], "minus")
+                        for state, mask in ((ctrl, "ctrl"), (super_, "super")):
+                            self.assertEqual(km.sample("AE13", state, manifest["states"][mask]),
+                                             km.sample("AE13", state, 0))
+                        self.assertEqual(km.sample("AB11", alt, manifest["states"]["alt"]),
+                                         km.sample("AB11", alt, 0))
+
+        self.assertGreater(exercised, 0)
+
+    def test_jis_fallback_real_publication_rules(self):
+        from test_ctrl_shortcuts import has_modern_xkbcli
+        if not has_modern_xkbcli():
+            self.skipTest("requires xkbcli >= 1.13")
+        from uok_backends import user_xkb
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            source = home / "original"
+            source.write_text('default xkb_symbols "basic" { include "jp" };')
+            cfg, _ = b.project({"version": 2, "reference": "qwerty", "rules": {
+                "Ctrl+H": "Ctrl+Z", "Ctrl+Shift+H": "Ctrl+Shift+Z", "Alt+AE13": "Alt+minus"}})
+            profile = {"id": "test_jis", "name": "JIS test", "xkb_file": str(source), "shortcuts": cfg}
+            with patch("pathlib.Path.home", return_value=home), \
+                 patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}):
+                self.assertEqual(user_xkb.publish(profile), "uok_test_jis")
+                self.assertEqual(user_xkb.published_source_id(profile), "uok_test_jis")
+                user_xkb.unpublish(profile, [])
+                self.assertEqual(source.read_text(), 'default xkb_symbols "basic" { include "jp" };')

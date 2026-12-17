@@ -465,7 +465,9 @@ def publish(profile):
     sid = source_id(profile)
     root = user_root()
     data = publication_data(profile)
-    types = None if profile.get("state_probe") else manual_shortcuts.publication_types(profile.get("shortcuts"), sid)
+    types = None
+    if profile.get("shortcuts") and not profile.get("state_probe"):
+        types = manual_shortcuts.publication_types(profile["shortcuts"], sid, data.decode("utf-8"))
     label = str(profile.get("name") or profile["id"])
     if any(ord(ch) < 32 for ch in label):
         raise PublicationError("Invalid profile name for XML")
