@@ -67,6 +67,14 @@ class PanelMenuTests(unittest.TestCase):
         self.manager.activate.assert_not_called()
         self.toggle.activate.assert_not_called()
 
+    def test_ime_row_shows_assigned_shortcut_instead_of_engine(self):
+        self.toggle._uok_ime_shortcut = "Ctrl+Alt+J"
+        snapshot = MenuSnapshot(Menu(self.manager, self.toggle), GTK)
+        row = snapshot.rows[0]
+        self.assertEqual(row["label"], "Métodos de entrada · Ctrl+Alt+J")
+        self.assertNotIn("anthy", row["label"])
+        self.assertIs(snapshot.resolve(snapshot.generation, row["toggle"]), self.toggle)
+
     def test_stale_or_disabled_actions_rejected(self):
         row = self.snapshot.rows[2]
         self.assertIsNone(self.snapshot.resolve("stale", row["toggle"]))

@@ -4,9 +4,7 @@ import unicodedata
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, GLib, Gdk, Gio
-import hashlib
-import shlex
-from pathlib import Path
+from . import ime_shortcuts
 from . import ime, ime_packages as packages, composition as c, composition_native as native
 
 
@@ -32,9 +30,9 @@ def _search_text(row):
 def _shortcut_settings(engine):
     if not ime.valid_engine(engine):
         raise ime.IMEError("Motor no válido.")
-    path = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/uok-ime-" + hashlib.sha256(engine.encode()).hexdigest()[:24] + "/"
-    registry = Gio.Settings.new("org.gnome.settings-daemon.plugins.media-keys")
-    settings = Gio.Settings.new_with_path("org.gnome.settings-daemon.plugins.media-keys.custom-keybinding", path)
+    path = ime_shortcuts.shortcut_path(engine)
+    registry = Gio.Settings.new(ime_shortcuts.REGISTRY)
+    settings = Gio.Settings.new_with_path(ime_shortcuts.ENTRY, path)
     return registry, settings, path
 
 
@@ -42,7 +40,7 @@ def _set_shortcut(engine, accelerator):
     """Use GNOME's native accelerator service, not a UOK input listener."""
     registry, settings, path = _shortcut_settings(engine)
     paths = registry.get_strv("custom-keybindings")
-    command = shlex.join([str(Path(__file__).resolve().parent.parent / "uok"), "ime", "toggle", engine])
+    command = ime_shortcuts.shortcut_command(engine)
     if path in paths and settings.get_string("command") != command:
         raise ime.IMEError("El atajo existente no pertenece a esta instalación de UOK.")
     if not accelerator:
@@ -132,10 +130,10 @@ def show(parent=None):
     installed_only.set_tooltip_text("Mostrar métodos instalados y diccionarios personalizados publicados")
     search_row.pack_end(installed_only, False, False, 0)
     box.pack_start(search_row, False, False, 0)
-    # Columns: language, name, engine/package, state, stable row index, icon, name weight.
-    model = Gtk.ListStore(str, str, str, str, int, str, int)
+    # Columns: language, name, engine/package, state, stable row index, icon, name weight, shortcut.
+    model = Gtk.ListStore(str, str, str, str, int, str, int, str)
     view = Gtk.TreeView(model=model)
-    for title, column in (("Idioma", 0), ("Método", 1), ("Estado", 3), ("Identificador / paquete", 2)):
+    for title, column in (("Idioma", 0), ("Método", 1), ("Estado", 3), ("Atajo", 7)):
         col = Gtk.TreeViewColumn(title)
         if column == 3:
             icon = Gtk.CellRendererPixbuf()
@@ -148,6 +146,7 @@ def show(parent=None):
             col.add_attribute(renderer, "weight", 6)
         col.set_resizable(True)
         view.append_column(col)
+    view.set_tooltip_column(2)
     scroll = Gtk.ScrolledWindow()
     scroll.add(view)
     box.pack_start(scroll, True, True, 0)
@@ -293,15 +292,18 @@ def show(parent=None):
             keep = (row.engine, row.package) if row else None
         query = _normalized(search.get_text()).split()
         model.clear()
+        shortcuts = ime_shortcuts.assigned_shortcuts(
+            row.engine for row in inventory if row.engine and row.present) if supported else {}
         for index, row in enumerate(inventory):
-            text = _search_text(row)
+            shortcut = shortcuts.get(row.engine, "")
+            text = _search_text(row) + " " + _normalized(shortcut)
             if not all(word in text for word in query):
                 continue
             if installed_only.get_active() and not row.present:
                 continue
             state, icon = packages.display_state(row, current, real_engine)
             it = model.append((row.language, row.label, row.engine or row.package,
-                               state, index, icon or None, 700 if row.present else 400))
+                               state, index, icon or None, 700 if row.present else 400, shortcut))
             if keep == (row.engine, row.package):
                 view.get_selection().select_iter(it)
         # Packages initially have no engine ID; preserve selection when a
@@ -508,6 +510,7 @@ def show(parent=None):
             return
         try:
             if _edit_shortcut(dialog, row.engine):
+                filter_rows(keep=(row.engine, row.package))
                 status.set_text("Atajo de conmutación actualizado en GNOME.")
         except (ime.IMEError, GLib.Error, ValueError) as exc:
             status.set_text(str(exc))

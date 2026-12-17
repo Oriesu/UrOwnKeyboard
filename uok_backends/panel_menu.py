@@ -45,6 +45,9 @@ class MenuSnapshot:
                 if rows and rows[-1]["kind"] == "ime":
                     rows[-1].update(toggle=self._action(item), checked=item.get_active(),
                                     toggleEnabled=item.get_sensitive())
+                    shortcut = getattr(item, "_uok_ime_shortcut", "")
+                    if shortcut:
+                        rows[-1]["label"] += " · " + shortcut
                 continue
             row = {"kind": "ime" if getattr(item, "_uok_ime_manager", False) else "action",
                    "label": item.get_label() or "", "enabled": item.get_sensitive()}

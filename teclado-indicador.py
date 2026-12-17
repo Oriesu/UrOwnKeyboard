@@ -299,11 +299,13 @@ def crear_menu():
         start_new_session=True))
     menu.append(item_ime)
     if is_gnome_wayland():
-        from uok_backends import ime
+        from uok_backends import ime, ime_shortcuts
         current = gnome_wayland.current_source()
         active = bool(current and current[0] == "ibus")
         last = current[1] if active else ime.last_engine()
-        toggle = Gtk.CheckMenuItem(label="IME · " + (last or "Sin seleccionar"))
+        shortcut = ime_shortcuts.shortcut_label(last)
+        toggle = Gtk.CheckMenuItem(label="IME" + (" · " + shortcut if shortcut else ""))
+        toggle._uok_ime_shortcut = shortcut
         toggle._uok_ime_toggle = True
         toggle.set_active(active)
         toggle.set_sensitive(bool(current and last))
@@ -343,7 +345,12 @@ def _uok_menu_state_signature():
     except Exception:
         prof_sig = ()
     current = gnome_wayland.current_source() if is_gnome_wayland() else None
-    return (src_sig, prof_sig, current)
+    ime_sig = ()
+    if current:
+        from uok_backends import ime, ime_shortcuts
+        engine = current[1] if current[0] == "ibus" else ime.last_engine()
+        ime_sig = (engine, ime_shortcuts.shortcut_label(engine))
+    return (src_sig, prof_sig, current, ime_sig)
 
 _uok_last_menu_signature = None
 
