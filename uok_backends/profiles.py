@@ -149,10 +149,12 @@ def eliminar_configuracion(_):
             return
     if not uok_safe_before_delete_profile(profile):
         return
-    borrar_si_seguro(profile.get("xkb_file"))
-    profile_file = Path(profile["_profile_file"]).resolve()
-    if str(profile_file).startswith(str(PROFILES.resolve()) + "/") and profile_file.exists():
-        profile_file.unlink()
+    try:
+        profile_removal.prepare_delete(profile)
+        profile_removal.remove_local_profile(profile, PROFILES, USER_XKB, XKB_DIR)
+    except (user_xkb.PublicationError, OSError) as exc:
+        notify("UrOwnKeyboard", "Eliminación no completada: " + str(exc))
+        return
     notify("Keyboard", f"Configuration {profile['name']} deleted")
     _restart_indicator()
 

@@ -74,3 +74,35 @@ def prepare_delete(profile):
             raise user_xkb.PublicationError("GNOME sources unknown; local profile preserved")
         if any(_matches(item, user_xkb.source_id(profile)) for item in sources):
             raise user_xkb.PublicationError("Unverified GNOME source remains; local profile preserved")
+
+
+def remove_local_profile(profile, profiles_dir, *symbols_dirs):
+    """Remove only the matching local record and its own symbols.
+
+    Do not report a successful deletion if the inventory entry survives.
+    A foreign or shared symbols file must never be removed.
+    """
+    import json
+    from pathlib import Path
+    from .profile_store import load_profiles
+
+    path = Path(profile.get("_profile_file", ""))
+    root = Path(profiles_dir).resolve()
+    if path.is_symlink() or path.parent.resolve() != root or path.suffix != ".json":
+        raise user_xkb.PublicationError("Unsafe local profile record; preserved")
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise user_xkb.PublicationError("Cannot verify local profile record: " + str(exc)) from exc
+    if record != {key: value for key, value in profile.items() if key != "_profile_file"}:
+        raise user_xkb.PublicationError("Local profile changed; reload and retry")
+    symbols = Path(profile.get("xkb_file") or "")
+    owned = (symbols.name == profile["id"] and not symbols.is_symlink() and
+             symbols.parent.resolve() in {Path(directory).resolve() for directory in symbols_dirs})
+    others = [p for p in load_profiles(root) if Path(p["_profile_file"]) != path]
+    if owned and not any(p.get("xkb_file") and Path(p["xkb_file"]).resolve() == symbols.resolve()
+                         for p in others):
+        symbols.unlink(missing_ok=True)
+    path.unlink()
+    if path.exists() or path.is_symlink():
+        raise user_xkb.PublicationError("Local profile record remains; deletion incomplete")

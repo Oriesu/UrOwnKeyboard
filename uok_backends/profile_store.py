@@ -99,7 +99,8 @@ def validate_new_configuration(name, xkb_file, profiles, native_sources, shortcu
         except (OSError, ValueError, KeyError, user_xkb.PublicationError, subprocess.TimeoutExpired):
             continue  # Broken/experimental profiles cannot prove equivalence.
         if existing == candidate:
-            raise ValueError("Ya existe una distribución con los mismos atajos: " + profile.get("name", profile["id"]))
+            raise ValueError("Ya existe una configuración con la misma distribución y los mismos atajos: " +
+                             profile.get("name", profile["id"]) + " (" + profile["id"] + ").")
     if now == empty:
         for _, kind, sid in native:
             if kind != "xkb":
@@ -109,8 +110,8 @@ def validate_new_configuration(name, xkb_file, profiles, native_sources, shortcu
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 continue
             if existing == candidate:
-                raise ValueError("La distribución ya está añadida al sistema (" + sid +
-                                 "). Cambia la distribución o sus atajos.")
+                raise ValueError("Ya existe una configuración con la misma distribución y los mismos atajos, "
+                                 "añadida al sistema (" + sid + "). Cambia la distribución o sus atajos.")
     return
 
 

@@ -187,3 +187,45 @@ def verify_special_edit(source, code, wanted, original=()):
         raise ValueError(f"<{code}>: XKB no conserva los niveles solicitados ({', '.join(actual) or 'sin símbolo'}).")
     if tuple(actual[4:]) != tuple(original[4:]):
         raise ValueError(f"<{code}>: la edición alteraría niveles especiales superiores a los cuatro editables.")
+
+
+# NumLock and Shift are independent of AltGr for these character levels.
+# The standard XKB mixed type is available without user or system type files.
+def keypad_declaration(code, symbols):
+    from .physical_keys import KEYPAD_CODES
+    if code not in KEYPAD_CODES or code == "NMLK":
+        raise ValueError("Not an editable keypad character key")
+    values = list(symbols[:4])
+    values += ["NoSymbol"] * (4 - len(values))
+    if values[1] == "NoSymbol":
+        values[1] = values[0]
+    return (f'replace key <{code}> {{ type[Group1] = "FOUR_LEVEL_MIXED_KEYPAD", '
+            f'symbols[Group1] = [ {", ".join(values)} ] }};')
+
+
+def verify_keypad_edit(source, code, symbols):
+    """Check the actual keysym with physical RAlt and both NumLock states."""
+    with tempfile.TemporaryDirectory(prefix="uok-keypad-") as directory:
+        path = Path(directory) / "symbols"
+        path.write_text(source, encoding="utf-8")
+        text = compile_layout("uok_preview", original=path)
+    values = list(symbols[:4])
+    values += ["NoSymbol"] * (4 - len(values))
+    if values[1] == "NoSymbol":
+        values[1] = values[0]
+    from .shortcut_layers import Keymap
+    with Keymap(text.encode()) as keymap:
+        for num_lock in (False, True):
+            for modifiers, index in (((), int(num_lock)), (("altgr",), 2),
+                                     (("shift", "altgr"), 3)):
+                # Unspecified levels can fall back to another level.
+                if values[index] == "NoSymbol":
+                    continue
+                actual = keymap.sample(code, ("shift" in modifiers, False, False, False,
+                                              False, "altgr" in modifiers),
+                                       logical_lock=True, numlock=num_lock)[0]
+                if actual != keymap.canonical(values[index]):
+                    raise ValueError(f"<{code}>: XKB no aplica {values[index]} con "
+                                     f"{'+'.join(modifiers) or 'Normal'} "
+                                     f"(NumLock {'activo' if num_lock else 'inactivo'}): {actual}. "
+                                     "Comprueba que la distribución base dispone de AltGr.")

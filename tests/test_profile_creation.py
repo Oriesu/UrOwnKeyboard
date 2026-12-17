@@ -99,10 +99,24 @@ class ProfileCreationTests(unittest.TestCase):
             validate("Español", native=[("xkb", "es")], shortcuts=rule)
         profile, _ = self.create()
         self.original.write_text('default xkb_symbols "basic" { include "es" name[Group1] = "Otro"; };')
-        with self.assertRaisesRegex(ValueError, "mismos atajos"):
+        with self.assertRaisesRegex(ValueError, "misma distribución y los mismos atajos.*nuevo"):
             validate("Otro", profiles=[profile])
         with self.assertRaisesRegex(ValueError, "nombre"):
             validate("Nuevo", profiles=[profile], shortcuts=rule)
         validate("Otro", profiles=[profile], shortcuts=rule)
         self.original.write_text('default xkb_symbols "basic" { include "de" };')
         validate("Otro", profiles=[profile])
+
+    @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp not installed")
+    def test_removed_profile_does_not_block_recreation(self):
+        from uok_backends import profile_removal
+        profile, _ = self.create()
+        user_xkb.unpublish(profile, [])
+        record = profile_store.find_profile("nuevo", self.profiles)
+        profile_removal.remove_local_profile(record, self.profiles, self.symbols)
+        self.assertFalse(profile_store.load_profiles(self.profiles))
+        self.assertFalse((self.symbols / "nuevo").exists())
+        profile_store.validate_new_configuration("Nuevo", self.original,
+            profile_store.load_profiles(self.profiles), [], None)
+        new, _ = self.create()
+        self.assertEqual(new["id"], "nuevo")

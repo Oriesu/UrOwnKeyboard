@@ -452,8 +452,11 @@ def cmd_delete(args):
         if not cleanup.ok:
             raise SystemExit(f"Deletion blocked; local profile preserved: {cleanup.message}\n{cleanup.details or ''}")
 
-    delete_file_if_safe(profile.get("xkb_file"))
-    delete_file_if_safe(profile.get("_profile_file"))
+    try:
+        profile_removal.prepare_delete(profile)
+        profile_removal.remove_local_profile(profile, PROFILES, USER_XKB, XKB_DIR)
+    except (user_xkb.PublicationError, OSError) as exc:
+        raise SystemExit("Deletion not completed: " + str(exc))
     if CURRENT_PROFILE.exists():
         try:
             current = json.loads(CURRENT_PROFILE.read_text())

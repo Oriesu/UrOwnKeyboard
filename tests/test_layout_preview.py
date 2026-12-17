@@ -77,6 +77,25 @@ class LayoutPreviewTests(unittest.TestCase):
         self.assertEqual(layout_preview.compact_symbol("KP_Home"), "Home")
 
     @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp unavailable")
+    def test_keypad_altgr_character_levels_with_both_numlock_states(self):
+        import ctypes.util
+        if not ctypes.util.find_library("xkbcommon"):
+            self.skipTest("libxkbcommon unavailable")
+        for code, values in (("KP7", ["KP_Home", "KP_7", "U2264", "U2265"]),
+                             ("KPDL", ["KP_Delete", "KP_Decimal", "a", "A"]),
+                             ("KPEN", ["KP_Enter", "NoSymbol", "a", "A"]),
+                             ("KPAD", ["KP_Add", "KP_Add", "a", "A"])):
+            with self.subTest(code=code):
+                source = ('default xkb_symbols "basic" { include "es" ' +
+                          layout_preview.keypad_declaration(code, values) + ' };')
+                layout_preview.verify_keypad_edit(source, code, values)
+        # A map without physical AltGr must not be reported as working.
+        source = ('default xkb_symbols "basic" { include "us" ' +
+                  layout_preview.keypad_declaration("KP7", ["KP_Home", "KP_7", "a", "A"]) + ' };')
+        with self.assertRaisesRegex(ValueError, "no aplica"):
+            layout_preview.verify_keypad_edit(source, "KP7", ["KP_Home", "KP_7", "a", "A"])
+
+    @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp unavailable")
     def test_shortcut_preview_distinguishes_reference_and_draft(self):
         import ctypes.util
         from uok_backends import bindings as b

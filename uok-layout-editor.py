@@ -415,7 +415,9 @@ class EditKeyDialog(Gtk.Dialog):
         grid = Gtk.Grid(column_spacing=8, row_spacing=8)
         grid.set_valign(Gtk.Align.START)
         box.pack_start(grid, False, False, 0)
-        for i, name in enumerate(LEVEL_NAMES):
+        levels = (["Sin NumLock", "Con NumLock", "AltGr", "AltGr + Shift"]
+                  if code in physical_keys.KEYPAD_CODES - {"NMLK"} else LEVEL_NAMES)
+        for i, name in enumerate(levels):
             lab = Gtk.Label(label=name)
             lab.set_xalign(0)
             grid.attach(lab, 0, i, 1, 1)
@@ -821,6 +823,8 @@ class UokLayoutEditor(Gtk.Window):
 
     def base_for_code(self, code):
         base = list(self.base_symbols.get(code, []))[:4]
+        if code in physical_keys.KEYPAD_CODES - {"NMLK"} and len(base) == 1:
+            base.append(base[0])
         while len(base) < 4:
             base.append("NoSymbol")
         return base
@@ -956,6 +960,15 @@ class UokLayoutEditor(Gtk.Window):
                     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                         self.message("Cambio no verificable", str(exc), Gtk.MessageType.WARNING)
                         continue
+                if (code in physical_keys.KEYPAD_CODES - {"NMLK"} and new_symbols != base
+                        and any(s != "NoSymbol" for s in new_symbols[2:])):
+                    try:
+                        layout_preview.verify_keypad_edit(
+                            self.build_xkb("UOK validation", changes={**self.changes, code: new_symbols}),
+                            code, new_symbols)
+                    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                        self.message("Cambio no verificable", str(exc), Gtk.MessageType.WARNING)
+                        continue
                 if new_symbols == base:
                     self.changes.pop(code, None)
                 else:
@@ -1017,7 +1030,11 @@ class UokLayoutEditor(Gtk.Window):
             f'    name[Group1] = {json.dumps(name, ensure_ascii=False)};','',]
         for code in sorted(changes):
             symbols = changes[code]
-            lines.append(f'    key <{code}> {{ [ {", ".join(symbols[:4])} ] }};')
+            if (code in physical_keys.KEYPAD_CODES - {"NMLK"} and
+                    any(s != "NoSymbol" for s in symbols[2:])):
+                lines.append("    " + layout_preview.keypad_declaration(code, symbols))
+            else:
+                lines.append(f'    key <{code}> {{ [ {", ".join(symbols[:4])} ] }};')
         lines.extend(['};', ''])
         return "\n".join(lines)
 
