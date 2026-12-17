@@ -149,10 +149,12 @@ def shared_keys(groups):
     return [key for _, pairs in groups for key, letter in pairs if letter is None]
 
 
-def shared_rules(ids):
-    # Limit type definitions to multi-layout maps starting with this profile.
-    return ("! layout[1] = types\n" +
-            "".join(f"  {sid} = +{sid}(basic)\n" for sid in sorted(ids))).encode()
+def shared_rules(ids, *, legacy=False):
+    # The unindexed rule is needed when XKB compiles a single layout.
+    # Shared shortcut definitions remain restricted to the primary group.
+    pairs = "".join(f"  {sid} = +{sid}(basic)\n" for sid in sorted(ids))
+    return (("" if legacy else "! layout = types\n" + pairs)
+            + "! layout[1] = types\n" + pairs).encode()
 
 
 def original_fallbacks(config, groups, original):

@@ -283,7 +283,7 @@ class EditKeyDialog(Gtk.Dialog):
         description = "Valores actuales de la tecla. Cambia sólo lo que quieras modificar."
         if code in physical_keys.KEYPAD_CODES - {"NMLK"}:
             if len(parent.base_symbols.get(code, ())) > 4:
-                description += "\nNumLock no distingue este operador; se conserva su nivel especial Ctrl+Alt."
+                description += "\nEste operador tiene niveles Normal y Shift independientes de NumLock; se conserva Ctrl+Alt."
             else:
                 description += "\nAltGr añade niveles sin modificar el comportamiento normal de Shift y NumLock."
         info = Gtk.Label(label=description)
@@ -294,7 +294,7 @@ class EditKeyDialog(Gtk.Dialog):
         grid.set_valign(Gtk.Align.START)
         box.pack_start(grid, False, False, 0)
         levels = (["Sin NumLock", "Con NumLock", "AltGr", "AltGr + Shift"]
-                  if code in physical_keys.KEYPAD_CODES - {"NMLK"} else LEVEL_NAMES)
+                  if code in physical_keys.KEYPAD_CODES - {"NMLK"} and not (code in layout_preview.KEYPAD_OPERATORS and len(parent.base_symbols.get(code, ())) == 5) else LEVEL_NAMES)
         for i, name in enumerate(levels):
             lab = Gtk.Label(label=name)
             lab.set_xalign(0)
@@ -948,7 +948,7 @@ class UokLayoutEditor(Gtk.Window):
             symbols = changes[code]
             if code in physical_keys.KEYPAD_CODES - {"NMLK"}:
                 lines.append("    " + layout_preview.keypad_declaration(
-                    code, symbols, self.base_symbols.get(code, ())))
+                    code, symbols, self.base_symbols.get(code, ()), original_map=self.base_keymap))
             else:
                 lines.append(f'    override key <{code}> {{ [ {", ".join(symbols[:4])} ] }};')
         if self.base_source_bytes is not None:

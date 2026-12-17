@@ -435,12 +435,12 @@ XKB y que una modificación del perfil no quede sobrescrita por inet(evdev)
 ni altere niveles superiores. Además comprueba que las cuatro salidas sean
 accesibles con modificadores físicos, no solo que aparezcan en el mapa.
 NumLock permanece protegido en el editor. Los operadores numéricos con
-un quinto nivel nativo Ctrl+Alt conservan dicho nivel y solo admiten una
-misma salida base con y sin NumLock; el editor rechaza valores distintos.
+un quinto nivel nativo Ctrl+Alt conservan dicho nivel. Sus dos primeros
+niveles son Normal y Shift, independientes de NumLock, y se editan por separado.
 Los dígitos con dos niveles usan explícitamente el tipo KEYPAD incluso
 si se asignan letras. Para añadir AltGr se genera un tipo XKB local que conserva Shift y NumLock
-en estados sin AltGr y permite ambos niveles adicionales con cualquier estado
-de NumLock. Se rechazan cambios que alteren estados originales protegidos.
+en estados sin AltGr según los niveles y modificadores del mapa original,
+y permite ambos niveles adicionales con cualquier estado de NumLock. Se rechazan cambios que alteren estados originales protegidos.
 Los perfiles existentes no se migran automáticamente. No se garantiza
 equivalencia con mapas propietarios no verificables. No modifica firmware,
 controladores ni archivos globales. El zoom de cada vista cambia en pasos del 2,5 % y redimensiona las

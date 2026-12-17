@@ -4,9 +4,10 @@ import re
 DIGITS = "UOK_KEYPAD_PRESERVE_V1"
 CONSTANT = "UOK_KEYPAD_CONSTANT_V1"
 NAMES = (DIGITS, CONSTANT)
+_VARIANT = re.compile(r"UOK_KEYPAD_V2_S([12])([12])_P([01])([01])")
 # Only explicitly declared type references trigger inclusion; the generated
 # definitions are fixed, not extracted from arbitrary profile text.
-_PATTERN = re.compile(rb'\btype\s*\[\s*Group1\s*\]\s*=\s*"(UOK_KEYPAD_(?:PRESERVE|CONSTANT)_V1)"')
+_PATTERN = re.compile(rb'\btype\s*\[\s*Group1\s*\]\s*=\s*"(UOK_KEYPAD_(?:(?:PRESERVE|CONSTANT)_V1|V2_S[12][12]_P[01][01]))"')
 
 
 def declarations(source):
@@ -31,28 +32,38 @@ def types_for(source):
         return None
     lines = ['default partial xkb_types "basic" {',
              '    virtual_modifiers NumLock, LevelThree;']
-    for name in NAMES:
-        if name not in names:
-            continue
+    for name in sorted(names, key=lambda n: (NAMES.index(n) if n in NAMES else len(NAMES), n)):
+        variant = _VARIANT.fullmatch(name)
+        shift_off, shift_on, keep_off, keep_on = (
+            tuple(map(int, variant.groups())) if variant else
+            (1, 1, 0, 0) if name == DIGITS else (1, 2, 1, 1))
         lines += [f'    type "{name}" {{',
                   '        modifiers = Shift+NumLock+LevelThree;',
                   '        map[None] = Level1;',
-                  '        map[Shift] = Level1;',
+                  f'        map[Shift] = Level{shift_off};',
                   '        map[NumLock] = Level2;',
-                  f'        map[Shift+NumLock] = Level{1 if name == DIGITS else 2};',
+                  f'        map[Shift+NumLock] = Level{shift_on};',
                   '        map[LevelThree] = Level3;',
                   '        map[Shift+LevelThree] = Level4;',
                   '        map[NumLock+LevelThree] = Level3;',
                   '        map[Shift+NumLock+LevelThree] = Level4;']
-        if name == CONSTANT:
-            lines += ['        preserve[Shift] = Shift;',
-                      '        preserve[Shift+NumLock] = Shift;']
+        if keep_off:
+            lines.append('        preserve[Shift] = Shift;')
+        if keep_on:
+            lines.append('        preserve[Shift+NumLock] = Shift;')
         lines += ['        level_name[Level1] = "Base";',
                   '        level_name[Level2] = "Number";',
                   '        level_name[Level3] = "AltGr";',
                   '        level_name[Level4] = "Shift AltGr";',
                   '    };']
     return ("\n".join(lines) + "\n};\n").encode()
+
+
+
+def digit_type(shift_off, shift_on, keep_off, keep_on):
+    if (shift_off, shift_on, keep_off, keep_on) == (1, 1, 0, 0):
+        return DIGITS
+    return f"UOK_KEYPAD_V2_S{shift_off}{shift_on}_P{int(keep_off)}{int(keep_on)}"
 
 
 def merge(source, generated):
@@ -74,4 +85,6 @@ def verify_compiled(source, resolved):
         if match:
             actual[code] = match.group(1)
     if not expected or any(actual.get(code) != kind for code, kind in expected.items()):
-        raise ValueError("XKB did not load the UOK keypad type; publication refused")
+        mismatches = ", ".join(f"<{code}>: {actual.get(code, 'sin tipo explícito')} (esperado {kind})"
+                               for code, kind in expected.items() if actual.get(code) != kind)
+        raise ValueError("XKB no cargó el tipo de teclado numérico UOK: " + mismatches)

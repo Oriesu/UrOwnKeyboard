@@ -194,8 +194,13 @@ class LayoutPreviewTests(unittest.TestCase):
                         state = (False, False, True, True, False, False)
                         self.assertEqual(after.sample(code, state, numlock=lock),
                                          before.sample(code, state, numlock=lock))
-                with self.assertRaisesRegex(ValueError, "no distingue NumLock"):
-                    layout_preview.keypad_declaration(code, ["a", "b", "c", "C"], old)
+                custom = ["a", "b", "c", "C"]
+                edited = 'default xkb_symbols "basic" { include "es" ' + layout_preview.keypad_declaration(code, custom, old) + ' };'
+                layout_preview.verify_keypad_edit(edited, code, custom, original_map=original)
+                with Keymap(_compile_edit(edited).encode()) as after:
+                    for lock in (False, True):
+                        self.assertEqual(after.sample(code, (False,) * 6, numlock=lock)[0], "a")
+                        self.assertEqual(after.sample(code, (True, False, False, False, False, False), numlock=lock)[0], "b")
                 with self.assertRaisesRegex(ValueError, "mapa original"):
                     layout_preview.keypad_declaration(code, values)
                 legacy = ('default xkb_symbols "basic" { include "es" '

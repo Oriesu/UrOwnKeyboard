@@ -240,7 +240,25 @@ def _verify_control_alt(original_map, keymap, code):
 KEYPAD_OPERATORS = frozenset({"KPAD", "KPSU", "KPDV", "KPMU"})
 
 
-def keypad_declaration(code, symbols, original=()):
+def _keypad_shift_policy(code, original_map):
+    """Derive the two Shift levels and consumed modifiers from the original."""
+    from .shortcut_layers import Keymap
+    levels = parse_symbols(original_map).get(code, ())
+    if len(levels) < 2:
+        raise ValueError(f"<{code}>: no se pueden distinguir los niveles numéricos originales.")
+    with Keymap(original_map.encode()) as km:
+        canonical = [km.canonical(v) for v in levels[:2]]
+        result, preserve = [], []
+        for num in (False, True):
+            symbol, mods = km.sample(code, (True, False, False, False, False, False), numlock=num)
+            if symbol not in canonical:
+                raise ValueError(f"<{code}>: Shift usa un nivel original no compatible ({symbol}).")
+            result.append(canonical.index(symbol) + 1)
+            preserve.append("Shift" in mods)
+    return (*result, *preserve)
+
+
+def keypad_declaration(code, symbols, original=(), *, original_map=None):
     from .physical_keys import KEYPAD_CODES
     if code not in KEYPAD_CODES or code == "NMLK":
         raise ValueError("Not an editable keypad character key")
@@ -252,8 +270,6 @@ def keypad_declaration(code, symbols, original=()):
     if len(original) > 4:
         if code not in KEYPAD_OPERATORS or len(original) != 5:
             raise ValueError(f"<{code}>: niveles especiales del teclado numérico no compatibles.")
-        if values[0] != values[1]:
-            raise ValueError(f"<{code}>: este operador no distingue NumLock sin perder Ctrl+Alt.")
         # Keep the native fifth level explicitly: replacing the type with the
         # mixed keypad type would discard it (or change its effective state).
         for index in (2, 3):
@@ -270,7 +286,10 @@ def keypad_declaration(code, symbols, original=()):
             raise ValueError(f"<{code}>: este operador no distingue NumLock en el mapa original.")
         return (f'replace key <{code}> {{ type[Group1] = "KEYPAD", '
                 f'symbols[Group1] = [ {", ".join(values[:2])} ] }};')
-    kind = keypad_types.CONSTANT if code in KEYPAD_OPERATORS or code == "KPEN" else keypad_types.DIGITS
+    if code in KEYPAD_OPERATORS or code == "KPEN":
+        kind = keypad_types.CONSTANT
+    else:
+        kind = keypad_types.digit_type(*_keypad_shift_policy(code, original_map or compile_layout("es")))
     return (f'replace key <{code}> {{ type[Group1] = "{kind}", '
             f'symbols[Group1] = [ {", ".join(values)} ] }};')
 
@@ -281,7 +300,9 @@ def verify_keypad_edit(source, code, symbols, *, original_map=None):
     values = list(_levels(symbols))
     if values[1] == "NoSymbol":
         values[1] = values[0]
-    original = parse_symbols(original_map).get(code, []) if original_map else []
+    baseline = original_map or compile_layout("es")
+    original = parse_symbols(baseline).get(code, [])
+    operator_shift = code in KEYPAD_OPERATORS and len(original) == 5
     actual_levels = parse_symbols(text).get(code, [])
     if original[4:] != actual_levels[4:] and original_map is not None:
         raise ValueError(f"<{code}>: la edición alteraría niveles especiales superiores.")
@@ -289,7 +310,7 @@ def verify_keypad_edit(source, code, symbols, *, original_map=None):
     with Keymap(text.encode()) as keymap:
         for num_lock in (False, True):
             # Verify physical RAlt and both NumLock states.
-            for modifiers, index in (((), int(num_lock)), (("altgr",), 2),
+            for modifiers, index in (((), 0 if operator_shift else int(num_lock)), (("altgr",), 2),
                                      (("shift", "altgr"), 3)):
                 if values[index] == "NoSymbol":
                     continue
@@ -301,12 +322,12 @@ def verify_keypad_edit(source, code, symbols, *, original_map=None):
                                      f"{'+'.join(modifiers) or 'Normal'} "
                                      f"(NumLock {'activo' if num_lock else 'inactivo'}): {actual}. "
                                      "Comprueba que la distribución base dispone de AltGr.")
-            if len(original) > 4:
-                expected = values[0]
+            if operator_shift:
+                expected = values[1]
             elif code in KEYPAD_OPERATORS or code == "KPEN":
                 expected = values[int(num_lock)]
             else:
-                expected = values[0]
+                expected = values[_keypad_shift_policy(code, baseline)[int(num_lock)] - 1]
             if expected != "NoSymbol":
                 shifted = keymap.sample(code, (True, False, False, False, False, False),
                                         numlock=num_lock)[0]
@@ -317,7 +338,8 @@ def verify_keypad_edit(source, code, symbols, *, original_map=None):
             # If the user only adds AltGr levels, every previously usable
             # non-AltGr state must remain identical (including consumed mods).
             with Keymap(original_map.encode()) as before:
-                if all(before.sample(code, (False,) * 6, numlock=num)[0]
+                if all(before.sample(code, (operator_shift and num, False, False, False, False, False),
+                                     numlock=False if operator_shift else num)[0]
                        == keymap.canonical(values[int(num)]) for num in (False, True)):
                     for state in STATES:
                         if state[-1]:

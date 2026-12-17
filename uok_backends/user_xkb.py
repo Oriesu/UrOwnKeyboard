@@ -249,12 +249,12 @@ def _compile_probe(stage=None):
             raise PublicationError("Compiled map did not apply the Ctrl probe key type")
 
 
-def _shared_rules(entries):
+def _shared_rules(entries, *, legacy=False):
     probes = _probe_rules(entries)
     shared = [sid for sid, entry in entries.items() if entry and len(entry) == 3]
     if not shared:
         return probes
-    return (probes or b"") + manual_shortcuts.shared_rules(shared)
+    return (probes or b"") + manual_shortcuts.shared_rules(shared, legacy=legacy)
 
 
 def _probe_rules(entries):
@@ -281,7 +281,7 @@ def _type_path(root, sid, create=False):
 def _verify_shared(root, entries, *, skip=(), allow_missing_rules=False):
     rules = root / "rules/evdev.post"
     actual_rules = read_file(rules)
-    if actual_rules != _shared_rules(entries) and not (allow_missing_rules and actual_rules is None):
+    if actual_rules not in (_shared_rules(entries), _shared_rules(entries, legacy=True)) and not (allow_missing_rules and actual_rules is None):
         raise PublicationError("User evdev.post differs from the exact UOK rules; no changes made")
     for sid, entry in entries.items():
         if len(entry) == 3 and sid not in skip:
@@ -398,7 +398,7 @@ def _publish_probe(profile):
         if old_type is not None:
             raise PublicationError(f"Existing types file is not owned by this probe: {type_path}")
         _type_path(root, sid, create=True)
-        old_rules = _shared_rules(entries)
+        old_rules = read_file(root / "rules/evdev.post")
         entries[sid] = (label, digest(data))
         written = []
         try:
@@ -452,7 +452,7 @@ def _publish_shared(root, profile, entries, previous_xml, data, previous, label,
     old_types = read_file(path)
     if old_types is not None and len(entries.get(sid, ())) != 3:
         raise PublicationError("Existing types file is not owned by UOK")
-    old_rules = _shared_rules(entries)
+    old_rules = read_file(root / "rules/evdev.post")
     entries[sid] = (label, digest(data)) + ((digest(types),) if types else ())
     changed = []
     try:
@@ -624,7 +624,7 @@ def unpublish(profile, configured_sources, *, guard=None):
             guard(entries)
         if sid not in entries:
             return sid
-        old_rules = _shared_rules(entries) if probe else None
+        old_rules = read_file(root / "rules/evdev.post") if probe else None
         del entries[sid]
         if probe:
             type_path = _type_path(root, sid)
