@@ -133,7 +133,7 @@ def show(parent=None):
     # Columns: language, name, engine/package, state, stable row index, icon, name weight, shortcut.
     model = Gtk.ListStore(str, str, str, str, int, str, int, str)
     view = Gtk.TreeView(model=model)
-    for title, column in (("Idioma", 0), ("Método", 1), ("Estado", 3), ("Atajo", 7)):
+    for title, column in (("Idioma", 0), ("Atajo", 7), ("Estado", 3), ("Método", 1)):
         col = Gtk.TreeViewColumn(title)
         if column == 3:
             icon = Gtk.CellRendererPixbuf()
