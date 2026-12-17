@@ -1260,11 +1260,71 @@ def show_layout_preview(profile_id=None, source=None):
     Gtk.main()
 
 
-def build_layout_preview(text, title):
+def _configuration_details(outer, summary):
+    """Readable metadata and explicit shortcut exceptions, in this window."""
+    details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    outer.pack_start(details, False, False, 0)
+    state = Gtk.Box(spacing=24)
+    for label, value in (("IME", summary.ime), ("Teclado de referencia", summary.reference)):
+        field = Gtk.Box(spacing=6)
+        field.pack_start(Gtk.Label(label=label + ":", xalign=0), False, False, 0)
+        text = Gtk.Label(label=value, xalign=0, selectable=True, wrap=True)
+        field.pack_start(text, True, True, 0)
+        state.pack_start(field, True, True, 0)
+    details.pack_start(state, False, False, 0)
+    heading = Gtk.Label(label="Cambios respecto a la referencia", xalign=0)
+    heading.get_style_context().add_class("heading")
+    details.pack_start(heading, False, False, 0)
+    if summary.changes:
+        model = Gtk.ListStore(str, str, str, str)
+        for change in summary.changes:
+            model.append((change.kind, change.trigger, change.target, change.status))
+        view = Gtk.TreeView(model=model)
+        for index, name in enumerate(("Tipo", "Combinación", "Destino", "Estado")):
+            renderer = Gtk.CellRendererText()
+            column = Gtk.TreeViewColumn(name, renderer, text=index)
+            column.set_resizable(True)
+            column.set_expand(index == 2)
+            view.append_column(column)
+        changes = Gtk.ScrolledWindow()
+        changes.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        changes.set_min_content_height(min(160, 42 + 28 * len(summary.changes)))
+        changes.add(view)
+        details.pack_start(changes, False, False, 0)
+    else:
+        text = "No hay cambios personalizados." if summary.reference not in (
+            "No verificado", "No verificable") else "No se pudieron comprobar los cambios."
+        details.pack_start(Gtk.Label(label=text, xalign=0), False, False, 0)
+    if summary.notes:
+        note = Gtk.Label(label="\n".join(summary.notes), xalign=0, wrap=True, selectable=True)
+        details.pack_start(note, False, False, 0)
+    return details
+
+
+def show_current_configuration():
+    from uok_backends import configuration_view
+    summary = configuration_view.current_snapshot(CONFIG)
+    window = build_layout_preview(summary.keymap, summary.title, summary=summary)
+    window.connect("destroy", Gtk.main_quit)
+    window.show_all()
+    Gtk.main()
+
+
+def build_layout_preview(text, title, *, summary=None):
     """Build the real preview widgets without starting a nested GTK loop."""
     symbols = parse_key_symbols(text)
     if not symbols:
-        raise ValueError("No XKB symbols found")
+        if summary is None:
+            raise ValueError("No XKB symbols found")
+        window = Gtk.Window(title="Full configuration · UrOwnKeyboard")
+        window.set_default_size(1100, 620)
+        window.maximize()
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
+        window.add(outer)
+        outer.pack_start(Gtk.Label(label=title, xalign=0), False, False, 0)
+        outer.pack_start(Gtk.Label(label="No se ha podido verificar el teclado activo.", wrap=True), True, True, 0)
+        window.configuration_details = _configuration_details(outer, summary)
+        return window
     codes = parse_keycodes(text)
     inventory = physical_keys.hardware_inventory()
     hardware = physical_keys.advertised_positions(inventory)
@@ -1315,6 +1375,8 @@ def build_layout_preview(text, title):
     window.keyboard_box = canvas
     window.zoom = zoom
     window.keypad_toggle = pad_toggle
+    if summary is not None:
+        window.configuration_details = _configuration_details(outer, summary)
     return window
 
 
@@ -1354,6 +1416,8 @@ if __name__ == "__main__":
     if len(sys.argv) == 2 and sys.argv[1] == "--ime":
         from uok_backends import ime_editor
         ime_editor.show()
+    elif len(sys.argv) == 2 and sys.argv[1] == "--view-current":
+        show_current_configuration()
     elif len(sys.argv) == 3 and sys.argv[1] in ("--view-profile", "--view-source"):
         try:
             show_layout_preview(profile_id=sys.argv[2] if sys.argv[1] == "--view-profile" else None,

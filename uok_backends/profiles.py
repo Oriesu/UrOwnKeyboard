@@ -339,11 +339,16 @@ def full_configuration_text():
 
 
 def mostrar_configuracion_completa(_):
+    """Open one read-only keyboard window; keep the CLI report separate."""
     try:
-        mostrar_texto("Full configuration", full_configuration_text())
-        mostrar_distribucion_actual(None)
-    except Exception:
-        notify("Keyboard", "Could not show the full configuration")
+        editor = (Path(_APP.__file__).resolve().with_name("uok-layout-editor.py") if _APP
+                  else Path(__file__).resolve().parent.parent / "uok-layout-editor.py")
+        if not editor.is_file():
+            raise ValueError("Visual editor not installed")
+        subprocess.Popen([sys.executable, str(editor), "--view-current"], start_new_session=True)
+    except (OSError, ValueError) as exc:
+        notify("Keyboard", str(exc))
+
 
 def abrir_editor_visual(_item=None):
     import sys

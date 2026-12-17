@@ -223,6 +223,40 @@ class GtkGeometryTests(unittest.TestCase):
             self.assertEqual(custom_keys.keys(), keys(window.keyboard_box).keys())
             self.assertIn("o", custom_keys["AC02"].get_tooltip_text())
 
+    def test_full_configuration_details_share_keyboard_window(self):
+        import importlib.util
+        from pathlib import Path
+        from uok_backends.configuration_view import Snapshot, Change
+        from uok_backends import layout_preview
+        spec = importlib.util.spec_from_file_location("uok_full_view_test",
+                     Path(__file__).resolve().parents[1] / "uok-layout-editor.py")
+        editor = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(editor)
+        text = layout_preview.compile_layout("es")
+        summary = Snapshot("Español", text, "Anthy", "QWERTY",
+                           (Change("Atajo", "Ctrl+H", "Ctrl+Z", "Configurado y cargado"),), ())
+        window = editor.build_layout_preview(text, "Español", summary=summary)
+        try:
+            self.assertIs(window.keyboard_box.get_toplevel(), window)
+            self.assertIs(window.configuration_details.get_toplevel(), window)
+            labels = []
+            tables = []
+            def inspect(widget):
+                if isinstance(widget, Gtk.Label):
+                    labels.append(widget.get_text())
+                if isinstance(widget, Gtk.TreeView):
+                    tables.append(widget)
+                if isinstance(widget, Gtk.Container):
+                    for child in widget.get_children():
+                        inspect(child)
+            inspect(window.configuration_details)
+            self.assertIn("Anthy", labels)
+            self.assertIn("QWERTY", labels)
+            self.assertEqual(len(tables), 1)
+            self.assertEqual(list(tables[0].get_model()[0]), ["Atajo", "Ctrl+H", "Ctrl+Z", "Configurado y cargado"])
+        finally:
+            window.destroy()
+
     def test_draft_persists_only_after_explicit_save(self):
         import tempfile
         import json

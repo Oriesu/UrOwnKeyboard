@@ -187,13 +187,16 @@ class LayoutPreviewTests(unittest.TestCase):
         self.assertIn("--view-profile", launch.call_args.args[0])
         self.assertEqual(launch.call_args.args[0][-1], "own")
 
-    def test_full_report_launches_visual_preview(self):
-        with patch.object(profiles, "full_configuration_text", return_value="report"), \
+    def test_full_configuration_launches_only_one_visual_window(self):
+        with patch.object(profiles, "_APP", None), \
              patch.object(profiles, "mostrar_texto") as show, \
-             patch.object(profiles, "mostrar_distribucion_actual") as view:
+             patch.object(profiles, "mostrar_distribucion_actual") as view, \
+             patch.object(profiles.subprocess, "Popen") as launch:
             profiles.mostrar_configuracion_completa(None)
-        show.assert_called_once_with("Full configuration", "report")
-        view.assert_called_once_with(None)
+        show.assert_not_called()
+        view.assert_not_called()
+        launch.assert_called_once()
+        self.assertEqual(launch.call_args.args[0][-1], "--view-current")
 
     @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp unavailable")
     def test_jis_missing_reference_position_displays_original(self):

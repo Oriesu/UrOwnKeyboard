@@ -145,6 +145,16 @@ la publicación; desinstalar ibus-m17n está bloqueado mientras queden
 diccionarios UOK publicados. Eliminar un diccionario local exige retirar su
 publicación previamente. No se modifican diccionarios ajenos ni archivos del sistema.
 
+## Vista de configuración activa
+
+La opción «Show full configuration» del indicador abre una única ventana
+de teclado con la distribución actual, el IME, la referencia de atajos y
+las excepciones personalizadas (atajos, combinaciones y macros). Las reglas
+heredadas automáticamente no se enumeran. Las reglas locales y las que no
+han sido confirmadas por el puente se señalan de forma explícita. Si GNOME
+no confirma el mapa subyacente del IME, no se inventa una distribución.
+El informe técnico de todos los perfiles sigue disponible en `uok report`.
+
 ## Crear y activar un perfil
 
 ```bash

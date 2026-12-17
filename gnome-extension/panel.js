@@ -121,7 +121,7 @@ export class NativePanel {
                     // the manager; the right-hand switch controls composition.
                     item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
                     const label = new St.Button({
-                        child: new St.Label({text: row.label, x_align: Clutter.ActorAlign.START}),
+                        child: new St.Label({text: row.label, x_align: Clutter.ActorAlign.START, opacity: 230}),
                         x_expand: true, x_align: Clutter.ActorAlign.FILL,
                         reactive: row.enabled, can_focus: row.enabled, track_hover: true,
                         accessible_name: row.label,
