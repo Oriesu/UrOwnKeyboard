@@ -285,7 +285,7 @@ class EditKeyDialog(Gtk.Dialog):
             if len(parent.base_symbols.get(code, ())) > 4:
                 description += "\nNumLock no distingue este operador; se conserva su nivel especial Ctrl+Alt."
             else:
-                description += "\nCon AltGr adicional, Shift invierte NumLock en el tipo XKB mixto."
+                description += "\nAltGr añade niveles sin modificar el comportamiento normal de Shift y NumLock."
         info = Gtk.Label(label=description)
         info.set_line_wrap(True)
         info.set_xalign(0)

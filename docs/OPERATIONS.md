@@ -69,7 +69,7 @@ El instalador crea `~/.local/bin/uok-indicator-start`. Inícialo manualmente des
 1. Inspecciona las fuentes: `gsettings get org.gnome.desktop.input-sources sources`.
 2. Comprueba si el perfil figura en `uok list` y ejecuta `uok doctor`.
 3. Si acabas de importar una disposición XKB nueva, **cierra sesión y vuelve a entrar**.
-4. Ejecuta `uok doctor --profiles` para diagnosticar publicaciones locales. Para una publicación huérfana intacta, consulta las condiciones de `uok unpublish-orphan ID` en [CLI.md](CLI.md). Los registros globales heredados siguen siendo de solo diagnóstico mediante `uok cleanup-wayland --dry-run`.
+4. Ejecuta `uok doctor --profiles` para diagnosticar publicaciones locales. Para una publicación huérfana intacta, consulta las condiciones de `uok unpublish-orphan ID` en [CLI.md](CLI.md). Para una publicación dañada con perfil original y hashes verificables, usa `uok repair-publication uok_ID` después de retirar la fuente de GNOME; conserva el respaldo que muestra el comando. Los registros globales heredados siguen siendo de solo diagnóstico mediante `uok cleanup-wayland --dry-run`.
 
 Evita borrar a mano entradas arbitrarias de `/usr/share/X11/xkb`; puedes inutilizar el registro usado por otras distribuciones.
 

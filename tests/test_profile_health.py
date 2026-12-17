@@ -121,3 +121,70 @@ class ProfileHealthTests(unittest.TestCase):
         self.registry.unlink()
         self.assertEqual(self.state(self.native + [("xkb", self.sid)]),
                          {"missing-original", "unverified-source"})
+
+    def repair_fixture(self):
+        original = self.profiles / "original"
+        original.write_bytes(b"test symbols")
+        (self.profiles / "test.json").write_text(json.dumps({
+            "id": "test", "name": "Test", "xkb_file": str(original)}))
+        return original
+
+    def test_repair_modified_and_missing_symbols(self):
+        self.repair_fixture()
+        registry = self.registry.read_bytes()
+        with patch.object(user_xkb, "validate"), patch.object(user_xkb, "validate_live"):
+            self.symbols.write_bytes(b"external edit")
+            sid, backup = health.repair_publication(self.profiles, self.sid)
+            self.assertEqual(sid, self.sid)
+            self.assertEqual((backup / "symbols-uok_test").read_bytes(), b"external edit")
+            self.assertEqual(self.symbols.read_bytes(), b"test symbols")
+            self.assertEqual(self.registry.read_bytes(), registry)
+            self.assertEqual(health.repair_publication(self.profiles, self.sid), (self.sid, None))
+            self.symbols.unlink()
+            health.repair_publication(self.profiles, self.sid)
+            self.assertEqual(self.state(self.native), {"published"})
+
+    def test_repair_refuses_unmatched_original_and_configured_source(self):
+        original = self.repair_fixture()
+        self.symbols.write_bytes(b"damaged")
+        original.write_bytes(b"changed")
+        with self.assertRaises(user_xkb.PublicationError):
+            health.repair_publication(self.profiles, self.sid)
+        original.write_bytes(b"test symbols")
+        with patch.object(health.system, "strict_gnome_sources",
+                          return_value=self.native + [("xkb", self.sid)]):
+            with self.assertRaises(user_xkb.PublicationError):
+                health.repair_publication(self.profiles, self.sid)
+        self.assertEqual(self.symbols.read_bytes(), b"damaged")
+
+    def test_repair_rolls_back_on_failed_live_validation(self):
+        self.repair_fixture()
+        self.symbols.write_bytes(b"damaged")
+        registry = self.registry.read_bytes()
+        with patch.object(user_xkb, "validate"), patch.object(
+                user_xkb, "validate_live", side_effect=user_xkb.PublicationError("failed")):
+            with self.assertRaisesRegex(user_xkb.PublicationError, "previous files restored"):
+                health.repair_publication(self.profiles, self.sid)
+        self.assertEqual(self.symbols.read_bytes(), b"damaged")
+        self.assertEqual(self.registry.read_bytes(), registry)
+
+    def test_repair_shared_types_missing_rules_and_foreign_rules(self):
+        from uok_backends import keypad_types
+        original = self.repair_fixture()
+        data = b'default xkb_symbols "basic" { include "es" replace key <KP7> { type[Group1] = "UOK_KEYPAD_PRESERVE_V1", [ KP_Home, KP_7, a, A ] }; };'
+        original.write_bytes(data)
+        types = keypad_types.types_for(data)
+        self.entries[self.sid] = ("Test", user_xkb.digest(data), user_xkb.digest(types))
+        self.registry.write_bytes(user_xkb.registry_bytes(self.entries))
+        self.symbols.unlink()
+        rules = self.root / "rules/evdev.post"
+        rules.write_bytes(b"foreign rules")
+        with self.assertRaises(user_xkb.PublicationError):
+            health.repair_publication(self.profiles, self.sid)
+        self.assertEqual(rules.read_bytes(), b"foreign rules")
+        rules.unlink()
+        with patch.object(user_xkb, "validate"), patch.object(user_xkb, "validate_live"), patch.object(user_xkb, "_validate_native_keypad"):
+            health.repair_publication(self.profiles, self.sid)
+        self.assertEqual((self.root / "types" / self.sid).read_bytes(), types)
+        self.assertEqual(rules.read_bytes(), user_xkb._shared_rules(self.entries))
+        self.assertEqual(self.state(self.native), {"published"})

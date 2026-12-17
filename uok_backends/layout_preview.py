@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from functools import lru_cache
-from . import user_xkb
+from . import user_xkb, keypad_types
 
 _INCLUDE = re.compile(r"[A-Za-z0-9_-]+(?:\([A-Za-z0-9_-]+\))?")
 
@@ -17,12 +17,22 @@ def compile_layout(include, *, original=None):
     # collisions with system layouts or another profile of the same name.
     with tempfile.TemporaryDirectory(prefix="uok-preview-") as directory:
         root = Path(directory)
+        raw = None
         if original is not None:
             (root / "symbols").mkdir()
-            (root / "symbols/uok_preview").write_bytes(Path(original).read_bytes())
+            raw = Path(original).read_bytes()
+            (root / "symbols/uok_preview").write_bytes(raw)
             include = "uok_preview"
+        elif include.startswith("uok_") and "(" not in include:
+            path = user_xkb.user_root() / "symbols" / include
+            raw = user_xkb.read_file(path)
+        types = keypad_types.types_for(raw)
+        if types:
+            (root / "types").mkdir()
+            (root / "types/uok_keypad_preview").write_bytes(types)
+        type_include = "complete+uok_keypad_preview(basic)" if types else "complete"
         source = ('xkb_keymap { xkb_keycodes { include "evdev+aliases(qwerty)" }; '
-                  'xkb_types { include "complete" }; xkb_compatibility { include "complete" }; '
+                  'xkb_types { include "' + type_include + '" }; xkb_compatibility { include "complete" }; '
                   'xkb_symbols { include "pc+' + include + '+inet(evdev)" }; };')
         paths = [root, user_xkb.user_root(), Path.home() / ".xkb"]
         args = ["xkbcomp", "-w", "0", *["-I" + str(p) for p in paths if p.is_dir()],
@@ -30,6 +40,8 @@ def compile_layout(include, *, original=None):
         result = subprocess.run(args, input=source, text=True, capture_output=True, timeout=10)
         if result.returncode or not result.stdout.strip():
             raise ValueError("Cannot compile XKB layout for preview: " + result.stderr[:1000])
+        if types:
+            keypad_types.verify_compiled(raw, result.stdout)
         return result.stdout
 
 
@@ -255,9 +267,11 @@ def keypad_declaration(code, symbols, original=()):
         if code in KEYPAD_OPERATORS or code == "KPEN":
             if values[0] == values[1]:
                 return f'replace key <{code}> {{ type[Group1] = "ONE_LEVEL", [ {values[0]} ] }};'
+            raise ValueError(f"<{code}>: este operador no distingue NumLock en el mapa original.")
         return (f'replace key <{code}> {{ type[Group1] = "KEYPAD", '
                 f'symbols[Group1] = [ {", ".join(values[:2])} ] }};')
-    return (f'replace key <{code}> {{ type[Group1] = "FOUR_LEVEL_MIXED_KEYPAD", '
+    kind = keypad_types.CONSTANT if code in KEYPAD_OPERATORS or code == "KPEN" else keypad_types.DIGITS
+    return (f'replace key <{code}> {{ type[Group1] = "{kind}", '
             f'symbols[Group1] = [ {", ".join(values)} ] }};')
 
 
@@ -271,11 +285,10 @@ def verify_keypad_edit(source, code, symbols, *, original_map=None):
     actual_levels = parse_symbols(text).get(code, [])
     if original[4:] != actual_levels[4:] and original_map is not None:
         raise ValueError(f"<{code}>: la edición alteraría niveles especiales superiores.")
-    from .shortcut_layers import Keymap
+    from .shortcut_layers import Keymap, STATES
     with Keymap(text.encode()) as keymap:
         for num_lock in (False, True):
-            # XKB's mixed keypad type also uses Shift to invert the numeric
-            # state. Check it explicitly, rather than only sampling AltGr.
+            # Verify physical RAlt and both NumLock states.
             for modifiers, index in (((), int(num_lock)), (("altgr",), 2),
                                      (("shift", "altgr"), 3)):
                 if values[index] == "NoSymbol":
@@ -290,8 +303,8 @@ def verify_keypad_edit(source, code, symbols, *, original_map=None):
                                      "Comprueba que la distribución base dispone de AltGr.")
             if len(original) > 4:
                 expected = values[0]
-            elif any(s != "NoSymbol" for s in values[2:]):
-                expected = values[int(not num_lock)]
+            elif code in KEYPAD_OPERATORS or code == "KPEN":
+                expected = values[int(num_lock)]
             else:
                 expected = values[0]
             if expected != "NoSymbol":
@@ -301,6 +314,17 @@ def verify_keypad_edit(source, code, symbols, *, original_map=None):
                     raise ValueError(f"<{code}>: el estado Shift/NumLock no coincide ({shifted}).")
         if original_map:
             _verify_control_alt(original_map, keymap, code)
+            # If the user only adds AltGr levels, every previously usable
+            # non-AltGr state must remain identical (including consumed mods).
+            with Keymap(original_map.encode()) as before:
+                if all(before.sample(code, (False,) * 6, numlock=num)[0]
+                       == keymap.canonical(values[int(num)]) for num in (False, True)):
+                    for state in STATES:
+                        if state[-1]:
+                            continue
+                        for num in (False, True):
+                            if before.sample(code, state, numlock=num) != keymap.sample(code, state, numlock=num):
+                                raise ValueError(f"<{code}>: la edición alteraría un estado anterior sin AltGr.")
 
 
 def edit_symbols_source(source, declarations):

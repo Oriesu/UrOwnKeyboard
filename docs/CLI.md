@@ -23,6 +23,7 @@ La utilidad instalada es `uok` (también puedes ejecutar `python3 ./uok` desde e
 | `uok restore` | Vuelve a aplicar el perfil UOK guardado; sin perfil propio, deja la fuente sin cambios. **No reconstruye automáticamente los ajustes previos del escritorio.** |
 | `uok editor` | Abre el editor visual GTK en una sesión gráfica. |
 | `uok cleanup-wayland --dry-run` | Diagnostica registros XKB marcados por UOK sin perfil asociado. La ejecución destructiva está bloqueada en esta rama. |
+| `uok repair-publication uok_ID` | Restaura una publicación local dañada desde el original que coincide exactamente con el registro. |
 | `uok unpublish-orphan ID` | Retira exclusivamente una publicación local intacta y sin perfil ni fuente GNOME, por ID exacto. |
 | `uok doctor [--system-only / --hardware / --profiles] [--no-fail]` | Diagnostica el registro XKB, compilación, sesión, GNOME e IBus. |
 
@@ -51,8 +52,22 @@ uok unpublish-orphan uok_ID
 No elimina perfiles ni toca registros globales. Se bloquea si existe algún
 registro de perfil ilegible, si el ID tiene perfil, si GNOME no confirma
 que la fuente está ausente o si los archivos no coinciden con el registro.
-Los sondeos experimentales quedan fuera de esta operación. Si la publicación
-está dañada, conserva los archivos para recuperación manual. Si el perfil
+Los sondeos experimentales quedan fuera de esta operación. Para reparar una
+publicación dañada, conservando el perfil, selecciona escritura normal y retira
+su fuente de GNOME. Ejecuta:
+
+```bash
+uok repair-publication uok_ID
+uok doctor --profiles
+```
+
+Solo se recuperan símbolos y tipos cuyos hashes se puedan reconstruir exactamente
+a partir del perfil y del registro UOK intacto. Si las reglas compartidas faltan,
+se recuperan cuando todas las demás publicaciones compartidas son verificables.
+Se guardan los archivos dañados en un directorio privado de respaldo indicado
+por el comando. No se toca la fuente activa; tras la reparación puede activarse
+de nuevo el perfil. Los registros dañados o ajenos, las reglas modificadas y
+los originales que no coinciden se conservan para recuperación manual. Si el perfil
 sigue existiendo y su publicación es válida o está ausente, usa `uok publish ID`
 para republicar. `cleanup-wayland --dry-run` continúa exclusivamente como
 diagnóstico de registros globales heredados.
@@ -423,10 +438,11 @@ NumLock permanece protegido en el editor. Los operadores numéricos con
 un quinto nivel nativo Ctrl+Alt conservan dicho nivel y solo admiten una
 misma salida base con y sin NumLock; el editor rechaza valores distintos.
 Los dígitos con dos niveles usan explícitamente el tipo KEYPAD incluso
-si se asignan letras. Para añadir AltGr se usa el tipo mixto nativo,
-en el cual Shift invierte NumLock también cuando está desactivado; el
-editor informa de esta diferencia. No se garantiza equivalencia con todos
-los estados originales de un teclado propietario. No modifica firmware,
+si se asignan letras. Para añadir AltGr se genera un tipo XKB local que conserva Shift y NumLock
+en estados sin AltGr y permite ambos niveles adicionales con cualquier estado
+de NumLock. Se rechazan cambios que alteren estados originales protegidos.
+Los perfiles existentes no se migran automáticamente. No se garantiza
+equivalencia con mapas propietarios no verificables. No modifica firmware,
 controladores ni archivos globales. El zoom de cada vista cambia en pasos del 2,5 % y redimensiona las
 teclas existentes sin reconstruirlas. Los controles «Caps» y «Num» del
 panel de atajos simulan Caps Lock y Num Lock sin alterar el estado de la

@@ -686,6 +686,17 @@ def cmd_unpublish_orphan(args):
     print("Verified orphan publication removed: " + sid)
 
 
+def cmd_repair_publication(args):
+    try:
+        sid, backup = profile_health.repair_publication(PROFILES, args.source)
+    except (user_xkb.PublicationError, OSError) as exc:
+        raise SystemExit(str(exc))
+    if backup is None:
+        print("Publication already intact: " + sid)
+    else:
+        print(f"Verified publication repaired: {sid}\nBackup: {backup}")
+
+
 def cmd_profile_health(args):
     from uok_backends.system_xkb_install import strict_gnome_sources
     rows = profile_health.audit(PROFILES, strict_gnome_sources() if is_gnome_wayland() else None)
@@ -896,6 +907,10 @@ Command-specific help:
     p = sub.add_parser("unpublish-orphan", help="Remove an intact, detached user XKB orphan by exact source ID")
     p.add_argument("source", help="Exact published source ID, e.g. uok_example")
     p.set_defaults(func=cmd_unpublish_orphan)
+
+    p = sub.add_parser("repair-publication", help="Restore a detached publication from its exact registered profile")
+    p.add_argument("source")
+    p.set_defaults(func=cmd_repair_publication)
     p = sub.add_parser("current", help="Show the registered active configuration")
     p.set_defaults(func=cmd_current)
     p = sub.add_parser("report", help="Show the full read-only configuration report")

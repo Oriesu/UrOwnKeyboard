@@ -121,3 +121,43 @@ def unpublish_orphan(directory, sid):
             raise user_xkb.PublicationError("Publication or source list changed; rerun the diagnostic")
 
     return user_xkb.unpublish(profile, sources, guard=guard)
+
+
+def repair_publication(directory, sid):
+    """Repair a detached publication without activating or rewriting its profile."""
+    if not is_gnome_wayland():
+        raise user_xkb.PublicationError("Recovery requires a verified GNOME Wayland session")
+    identity = {"id": sid.removeprefix("uok_")}
+    if sid != user_xkb.source_id(identity) or identity["id"] in user_xkb.PROBE_MARKERS:
+        raise user_xkb.PublicationError("Specify the exact ordinary published source ID (uok_…)")
+
+    def verify():
+        records, errors = _records(directory)
+        if errors or len(records.get(sid, [])) != 1:
+            raise user_xkb.PublicationError("Expected exactly one readable local profile; preserved")
+        sources = system.strict_gnome_sources()
+        current = gnome_wayland.current_source()
+        if (not sources or current not in sources or current[0] != "xkb"
+                or _configured(sources, sid) or gnome_wayland.has_input_source("xkb", sid) is not False):
+            raise user_xkb.PublicationError("Source still configured, normal writing inactive or native state unknown; remove it in GNOME Settings first")
+        profile = records[sid][0]
+        if not isinstance(profile.get("xkb_file"), str) or not Path(profile["xkb_file"]).is_file():
+            raise user_xkb.PublicationError("Original symbols missing; preserved")
+        original = Path(profile["xkb_file"])
+        if original.resolve() != original:
+            raise user_xkb.PublicationError("Original symbols path is redirected; preserved")
+        return profile, sources, user_xkb.read_file(original)
+
+    profile, sources, original = verify()
+    _, entries = _registry()
+    if sid not in entries:
+        raise user_xkb.PublicationError("No verified UOK registry entry; preserved")
+
+    def guard(current_entries):
+        if current_entries.get(sid) != entries[sid] or verify() != (profile, sources, original):
+            raise user_xkb.PublicationError("Profile, publication or native source list changed; rerun the diagnostic")
+
+    try:
+        return user_xkb.repair(profile, guard=guard)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise user_xkb.PublicationError(f"Invalid original profile; preserved: {exc}") from exc

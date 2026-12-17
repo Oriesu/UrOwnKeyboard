@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import shortcut_model as model, shortcut_layers as xkb, physical_keys
+from . import shortcut_model as model, shortcut_layers as xkb, physical_keys, keypad_types
 
 SID = "uok_state_probe"
 NATIVE = {"qwerty": ("us", "altgr-intl"), "qwertz": ("de", ""), "azerty": ("fr", "")}
@@ -244,7 +244,7 @@ def isolated_reference_groups(config, groups, sid, base):
     return declarations, ("\n".join(types) + "\n};\n").encode()
 
 
-def publication_types(config, sid, original=None):
+def _shortcut_types(config, sid, original=None):
     if not config:
         return None
     data, groups, _ = plan(config)
@@ -254,6 +254,10 @@ def publication_types(config, sid, original=None):
         return isolated[1]
     keys = shared_keys(groups)
     return conditional(data, keys, sid, base)[1] if keys else None
+
+
+def publication_types(config, sid, original=None):
+    return keypad_types.merge(original, _shortcut_types(config, sid, original))
 
 
 def build(original, data, verify=True, *, sid=SID, variant_prefix="uok_shortcuts"):
@@ -305,7 +309,8 @@ def build(original, data, verify=True, *, sid=SID, variant_prefix="uok_shortcuts
 
 
 def verify_map(symbols, config, manifest, *, sid=SID, live=False):
-    types = publication_types(config, sid, symbols)
+    shortcut_types = _shortcut_types(config, sid, symbols)
+    types = keypad_types.merge(symbols, shortcut_types)
     with tempfile.TemporaryDirectory(prefix="uok-manual-") as directory:
         root = Path(directory)
         (root / "symbols").mkdir()
@@ -334,9 +339,11 @@ def verify_map(symbols, config, manifest, *, sid=SID, live=False):
             capture_output=True, timeout=30)
         if base.returncode:
             raise ValueError("Original keymap failed: " + base.stderr.decode(errors="replace")[:2000])
+        if keypad_types.types_for(symbols):
+            keypad_types.verify_compiled(symbols, base.stdout)
         with xkb.Keymap(result.stdout) as km, xkb.Keymap(base.stdout) as original:
             verify_original(km, original)
-            if types:
+            if shortcut_types:
                 verify_shared(km, config, manifest)
             if config["reference"] != "original":
                 verify_reference(km, config, manifest)

@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from uok_backends import user_xkb
+from uok_backends import user_xkb, layout_preview
+from test_ctrl_shortcuts import has_modern_xkbcli
 
 
 class UserXkbTests(unittest.TestCase):
@@ -117,3 +118,21 @@ class UserXkbTests(unittest.TestCase):
         self.validate_live.side_effect = self.real_validate_live
         self.assertEqual(user_xkb.publish(self.profile), self.sid)
         self.assertTrue(self.target.exists())
+
+
+    @unittest.skipUnless(has_modern_xkbcli(), "modern xkbcli required")
+    def test_native_keypad_type_publication_and_repair(self):
+        self.validate.side_effect = self.real_validate
+        self.validate_live.side_effect = self.real_validate_live
+        declaration = layout_preview.keypad_declaration("KP7", ["KP_Home", "KP_7", "a", "A"])
+        self.original.write_text('default xkb_symbols "basic" { include "es" ' + declaration + ' };')
+        self.assertEqual(user_xkb.publish(self.profile), self.sid)
+        types = self.root / "types" / self.sid
+        self.assertTrue(types.exists())
+        self.assertEqual(user_xkb.published_source_id(self.profile), self.sid)
+        types.unlink()
+        self.target.write_bytes(b"damaged")
+        user_xkb.repair(self.profile, guard=lambda entries: None)
+        self.assertEqual(user_xkb.published_source_id(self.profile), self.sid)
+        user_xkb.unpublish(self.profile, [])
+        self.assertFalse(types.exists())

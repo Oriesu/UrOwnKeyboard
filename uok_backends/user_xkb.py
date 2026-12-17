@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import ctrl_shortcuts, shortcut_layers, manual_shortcuts
+from . import ctrl_shortcuts, shortcut_layers, manual_shortcuts, keypad_types
 
 
 class PublicationError(RuntimeError):
@@ -147,16 +147,43 @@ def validate(root, sid, data):
         stage = Path(directory)
         (stage / "symbols").mkdir()
         (stage / "symbols" / sid).write_bytes(data)
+        types = keypad_types.types_for(data)
+        if types:
+            (stage / "types").mkdir()
+            (stage / "types" / sid).write_bytes(types)
+            (stage / "rules").mkdir()
+            (stage / "rules/evdev.post").write_bytes(manual_shortcuts.shared_rules([sid]))
         try:
             result = subprocess.run(
                 ["xkbcli", "compile-keymap", "--include", str(stage),
                  "--include-defaults", "--rules", "evdev", "--layout", sid],
-                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=30,
+                stdout=subprocess.PIPE if types else subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=30,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise PublicationError(f"Cannot validate XKB with xkbcli: {exc}") from exc
         if result.returncode:
             raise PublicationError("XKB compilation failed: " + result.stderr.strip()[:2000])
+
+        if types:
+            _verify_keypad_types(data, result.stdout)
+
+
+def _verify_keypad_types(data, resolved):
+    try:
+        keypad_types.verify_compiled(data, resolved)
+    except ValueError as exc:
+        raise PublicationError(str(exc)) from exc
+
+
+def _validate_native_keypad(sid, data):
+    if not keypad_types.types_for(data):
+        return
+    try:
+        result = subprocess.run(["xkbcli", "compile-keymap", "--rules", "evdev", "--layout", sid],
+                                capture_output=True, timeout=30, check=True)
+        _verify_keypad_types(data, result.stdout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise PublicationError(f"Cannot verify published keypad: {exc}") from exc
 
 
 def validate_live(sid):
@@ -251,12 +278,13 @@ def _type_path(root, sid, create=False):
     return root / "types" / sid
 
 
-def _verify_shared(root, entries):
+def _verify_shared(root, entries, *, skip=(), allow_missing_rules=False):
     rules = root / "rules/evdev.post"
-    if read_file(rules) != _shared_rules(entries):
+    actual_rules = read_file(rules)
+    if actual_rules != _shared_rules(entries) and not (allow_missing_rules and actual_rules is None):
         raise PublicationError("User evdev.post differs from the exact UOK rules; no changes made")
     for sid, entry in entries.items():
-        if len(entry) == 3:
+        if len(entry) == 3 and sid not in skip:
             _check_owned(entries, sid, root / "symbols" / sid)
             actual = read_file(_type_path(root, sid))
             if actual is None or digest(actual) != entry[2]:
@@ -437,9 +465,10 @@ def _publish_shared(root, profile, entries, previous_xml, data, previous, label,
                 _restore(target, new)
                 changed.append((target, old))
         validate_live(sid)
+        _validate_native_keypad(sid, data)
         if not types:
             _validate_live_keypad(profile, sid, data)
-        if types:
+        if types and profile.get("shortcuts"):
             try:
                 symbols = data.decode()
                 manual_shortcuts.verify_map(symbols, profile["shortcuts"],
@@ -467,6 +496,12 @@ def _validate_live_keypad(profile, sid, data):
         raise PublicationError(f"No se pudo validar el teclado numérico publicado: {exc}") from exc
 
 
+def publication_type_data(profile, sid, data):
+    if profile.get("shortcuts") and not profile.get("state_probe"):
+        return manual_shortcuts.publication_types(profile["shortcuts"], sid, data.decode("utf-8"))
+    return keypad_types.types_for(data)
+
+
 def publish(profile, *, new=False):
     if is_shortcut_probe(profile):
         if new:
@@ -475,9 +510,7 @@ def publish(profile, *, new=False):
     sid = source_id(profile)
     root = user_root()
     data = publication_data(profile)
-    types = None
-    if profile.get("shortcuts") and not profile.get("state_probe"):
-        types = manual_shortcuts.publication_types(profile["shortcuts"], sid, data.decode("utf-8"))
+    types = publication_type_data(profile, sid, data)
     label = str(profile.get("name") or profile["id"])
     if any(ord(ch) < 32 for ch in label):
         raise PublicationError("Invalid profile name for XML")
@@ -630,3 +663,74 @@ def unpublish(profile, configured_sources, *, guard=None):
             _restore(registry, previous_xml)
             raise
     return sid
+
+
+def repair(profile, *, guard):
+    """Restore only the exact registered payload from a readable local profile."""
+    if is_shortcut_probe(profile) or profile.get("state_probe"):
+        raise PublicationError("Experimental publications cannot be repaired automatically")
+    sid = source_id(profile)
+    root = user_root()
+    data = publication_data(profile)
+    types = publication_type_data(profile, sid, data)
+    expected = (str(profile.get("name") or profile["id"]), digest(data))
+    if types:
+        expected += (digest(types),)
+    _check_collisions(sid)
+    with locked_root(root):
+        registry = root / "rules/evdev.xml"
+        entries, raw = read_registry(registry)
+        if entries.get(sid) != expected:
+            raise PublicationError("The original profile does not exactly match the verified registry; preserved")
+        guard(entries)
+        target = root / "symbols" / sid
+        type_path = _type_path(root, sid)
+        old_type = read_file(type_path)
+        if not types and old_type is not None:
+            raise PublicationError("Unregistered types file; preserved")
+        changes = [(target, data, read_file(target))]
+        if types:
+            _verify_shared(root, entries, skip=(sid,), allow_missing_rules=True)
+            rules = root / "rules/evdev.post"
+            changes += [(type_path, types, old_type),
+                        (rules, _shared_rules(entries), read_file(rules))]
+        changes = [(path, new, old) for path, new, old in changes if new != old]
+        if not changes:
+            return sid, None
+        validate(root, sid, data)
+        # Recheck source/profile ownership and the artifacts immediately before writing.
+        guard(entries)
+        if read_file(registry) != raw or any(read_file(path) != old for path, _, old in changes):
+            raise PublicationError("Publication changed during recovery; preserved")
+        backup = Path(tempfile.mkdtemp(prefix=".uok-recovery-", dir=root))
+        (backup / "evdev.xml").write_bytes(raw)
+        for path, _, old in changes:
+            if old is not None:
+                (backup / (path.parent.name + "-" + path.name)).write_bytes(old)
+        written = []
+        try:
+            if types:
+                _type_path(root, sid, create=True)
+            for path, new, old in changes:
+                if read_file(path) != old:
+                    raise PublicationError("Publication changed during recovery")
+                atomic_write(path, new)
+                written.append((path, new, old))
+            validate_live(sid)
+            _validate_native_keypad(sid, data)
+            if profile.get("shortcuts"):
+                symbols = data.decode()
+                manual_shortcuts.verify_map(symbols, profile["shortcuts"],
+                    manual_shortcuts.read_publication_plan(symbols), sid=sid, live=True)
+            if types:
+                _verify_shared(root, entries)
+        except Exception as exc:
+            try:
+                for path, new, old in reversed(written):
+                    if read_file(path) != new:
+                        raise PublicationError("Concurrent change prevents rollback")
+                    _restore(path, old)
+            except Exception as rollback:
+                raise PublicationError(f"Recovery failed and rollback incomplete: {rollback}; backup: {backup}") from exc
+            raise PublicationError(f"Recovery failed; previous files restored; backup: {backup}: {exc}") from exc
+    return sid, backup
