@@ -1,6 +1,6 @@
 # Referencia de comandos (CLI)
 
-> **Backend XKB de usuario:** la importación y la creación visual guardan y publican automáticamente bajo `$XDG_CONFIG_HOME/xkb` (por defecto `~/.config/xkb`). La publicación valida el mapa antes y después de instalarlo; no cambia el teclado activo. En GNOME Wayland, seleccionar el perfil desde el indicador o ejecutar `uok activate ID` registra su fuente propia cuando sea necesario. `uok publish ID` se conserva para recuperar perfiles antiguos o republicar explícitamente. No hay escrituras XKB globales y se rechazan registros XML ajenos a UOK. [Protocolo de pruebas](USER_XKB.md).
+> **Backend XKB de usuario:** la importación y la creación visual guardan y publican automáticamente bajo `$XDG_CONFIG_HOME/xkb` (por defecto `~/.config/xkb`). La publicación valida el mapa antes y después de instalarlo; no cambia el teclado activo. En GNOME Shell 50, la creación refresca y registra su fuente propia sin seleccionarla; `uok activate ID` vuelve a comprobar el registro antes de activar. `uok publish ID` se conserva para recuperar perfiles antiguos o republicar explícitamente. No hay escrituras XKB globales y se rechazan registros XML ajenos a UOK. [Protocolo de pruebas](USER_XKB.md).
 >
 > **Rama de desarrollo no invasiva:** la activación nativa fuera de GNOME Wayland sigue pendiente de validación. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado.
 
@@ -36,7 +36,7 @@ uok activate mi_teclado
 uok current
 ```
 
-Si el nombre ya corresponde a otro archivo, UOK puede generar un ID con sufijo numérico. Si detecta una configuración idéntica, informa de que ya existe sin importarla otra vez. **Utiliza el ID devuelto por `uok list`**; no asumas que el nombre visible y el ID son iguales.
+El nombre debe ser distinto de los perfiles UOK y las fuentes añadidas al sistema. La combinación de mapa XKB compilado y atajos también debe ser distinta (cambiar solo el nombre, comentarios o formato no crea un perfil nuevo). Una distribución instalada pero no añadida puede importarse sin modificar ninguna tecla. **Utiliza el ID devuelto por `uok list`**; no asumas que el nombre visible y el ID son iguales.
 
 Para remapeos físicos opcionales:
 
@@ -67,7 +67,7 @@ uok list
 uok activate mi_teclado
 ```
 
-En la interfaz gráfica basta con «Añadir configuración» (o importar desde el indicador) y seleccionar el nuevo perfil desde el menú. Si la publicación falla, se cancela la creación y se conserva la configuración anterior; si el estado de una publicación incompleta no se puede descartar, se conserva el perfil local para recuperarlo. Se requiere un puente GNOME operativo para registrar y seleccionar automáticamente la fuente en GNOME Wayland. El comando `uok publish` queda disponible para perfiles antiguos y recuperación explícita, no como paso obligatorio.
+En la interfaz gráfica basta con «Añadir configuración» (o importar desde el indicador) y seleccionar el nuevo perfil desde el menú. GNOME Shell 50 necesita el puente v6 o posterior para refrescar ambos catálogos XKB sin reiniciar la sesión por cada perfil nuevo. Tras actualizar el puente, cierra sesión y vuelve a entrar una vez. Si la publicación falla, se cancela la creación y se conserva la configuración anterior; si el estado de una publicación incompleta no se puede descartar, se conserva el perfil local para recuperarlo. Se requiere un puente GNOME operativo para registrar y seleccionar automáticamente la fuente en GNOME Wayland. El comando `uok publish` queda disponible para perfiles antiguos y recuperación explícita, no como paso obligatorio.
 
 ## Diagnóstico de registros sin perfil
 

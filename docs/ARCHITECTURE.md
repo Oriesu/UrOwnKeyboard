@@ -25,7 +25,7 @@
 
 1. **Importar:** el editor y el indicador utilizan `uok import`, que crea el archivo XKB y JSON, publica el mapa XKB de usuario y revierte los archivos nuevos ante fallos ordinarios. No activa el perfil.
 2. **Activar en X11:** se ejecuta XKB sin remapeos externos.
-3. **Activar en GNOME Wayland:** verifica la publicación propia, registra la fuente si falta y solicita al puente su selección exacta.
+3. **Registrar y activar en GNOME Wayland:** el puente v6 refresca el catálogo de ambos gestores de Shell 50. La creación verifica la visibilidad de la nueva fuente sin seleccionarla; la activación verifica el registro antes de solicitar su selección exacta.
 4. **Estado visible:** `current-profile.json` almacena la selección registrada y el indicador filtra fuentes técnicas duplicadas de UOK.
 5. **Eliminar:** UOK conserva el perfil cuando detecta recursos globales o referencias GNOME que impedirían un borrado seguro.
 

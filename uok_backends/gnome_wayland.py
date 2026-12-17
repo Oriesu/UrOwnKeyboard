@@ -106,6 +106,25 @@ def shortcut_token(sid):
     return value[0] if isinstance(value, tuple) and len(value) == 1 and isinstance(value[0], str) else None
 
 
+def refresh_source(sid):
+    return _shortcut_call("RefreshSource", sid) == (True,)
+
+
+def source_available(sid):
+    return _shortcut_call("SourceAvailable", sid) == (True,)
+
+
+def confirm_source(sid):
+    for attempt in range(10):
+        if source_available(sid):
+            return True
+        if attempt == 4:
+            refresh_source(sid)
+        if attempt < 9:
+            time.sleep(0.1)
+    return False
+
+
 def confirm_shortcut_plan(sid, token):
     if not shortcuts_available() or not reload_shortcuts():
         return ActivationResult.fail("GNOME shortcut backend unavailable; update UOK and restart the session.")

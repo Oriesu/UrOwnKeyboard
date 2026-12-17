@@ -27,7 +27,7 @@ class ShortcutPanelTests(unittest.TestCase):
             args = SimpleNamespace(name="Copia", xkb=str(source), keyd=None,
                                    shortcuts=str(config), print_id=True)
             fn = cli["cmd_import"]
-            with patch.dict(fn.__globals__, {"find_duplicate": lambda *_: None}), \
+            with patch.dict(fn.__globals__, {"current_system_sources": lambda: [], "is_gnome_wayland": lambda: False}), \
                  patch.object(cli["user_xkb"], "user_root", return_value=home / "xkb"), \
                  patch.object(cli["user_xkb"], "validate"), \
                  patch.object(cli["user_xkb"], "validate_live"), \
@@ -51,11 +51,12 @@ class ShortcutPanelTests(unittest.TestCase):
               "CURRENT_PROFILE": ROOT / "current.json", "CONFIG": ROOT,
               "load_xkb_sources": Mock(return_value=["new"])}
         exec(compile(ast.Module(body=[fn], type_ignores=[]), "<editor>", "exec"), ns)
-        obj = SimpleNamespace(shortcut_panel=None, changes={"AC01": ["z"]},
-            warn_if_no_changes=Mock(return_value=True), layout_name=Mock(return_value="Copia"),
+        obj = SimpleNamespace(shortcut_panel=None, changes={},
+            warn_if_no_changes=Mock(return_value=False), layout_name=Mock(return_value="Copia"),
             build_xkb=Mock(return_value="symbols"), sources_search=Mock(),
             rebuild_sources_list=Mock(), select_source=Mock(), message=Mock())
         ns["on_save"](obj, None)
+        obj.warn_if_no_changes.assert_not_called()
         self.assertIn("--print-id", run.call_args.args[0])
         self.assertNotIn("--shortcuts", run.call_args.args[0])
         obj.select_source.assert_called_once_with("copia")

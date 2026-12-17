@@ -1014,7 +1014,7 @@ class UokLayoutEditor(Gtk.Window):
     def build_xkb(self, name, *, changes=None):
         changes = self.changes if changes is None else changes
         lines = ['default partial alphanumeric_keys modifier_keys','xkb_symbols "basic" {',f'    include "{self.include_name}"',
-            f'    name[Group1] = "{name}";','',]
+            f'    name[Group1] = {json.dumps(name, ensure_ascii=False)};','',]
         for code in sorted(changes):
             symbols = changes[code]
             lines.append(f'    key <{code}> {{ [ {", ".join(symbols[:4])} ] }};')
@@ -1027,15 +1027,7 @@ class UokLayoutEditor(Gtk.Window):
         dialog.run()
         dialog.destroy()
 
-    def warn_if_no_changes(self):
-        if self.changes:
-            return True
-        self.message("No hay cambios", "Edita una tecla o personaliza los atajos de la distribución.")
-        return False
-
     def on_export_xkb(self, _button):
-        if not self.warn_if_no_changes():
-            return
         name = self.layout_name()
         content = self.build_xkb(name)
         chooser = Gtk.FileChooserDialog(title="Exportar archivo XKB",transient_for=self,action=Gtk.FileChooserAction.SAVE)
@@ -1079,11 +1071,6 @@ class UokLayoutEditor(Gtk.Window):
 
     def on_save(self, _button):
         panel = self.shortcut_panel
-        if panel and panel.profile and panel.dirty and not self.changes:
-            panel.save()
-            return
-        if not (panel and panel.dirty) and not self.warn_if_no_changes():
-            return
         name = self.layout_name()
         content = self.build_xkb(name)
         temp_dir = Path(tempfile.mkdtemp(prefix="uok-visual-"))

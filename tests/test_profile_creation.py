@@ -82,3 +82,27 @@ class ProfileCreationTests(unittest.TestCase):
              patch.dict("os.environ", {"HOME": str(self.root), "XDG_CONFIG_HOME": str(self.root / ".config")}):
             profile, sid = self.create()
             self.assertEqual(user_xkb.published_source_id(profile), sid)
+
+    @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp not installed")
+    def test_duplicate_checks_effective_layout_and_shortcuts(self):
+        from uok_backends import bindings
+        empty = bindings.decode({"version": 2, "reference": "original", "rules": {}})
+        rule = bindings.decode({"version": 2, "reference": "original",
+                                "rules": {"Ctrl+H": "Ctrl+Z"}})
+        def validate(name, profiles=(), native=(), shortcuts=None):
+            profile_store.validate_new_configuration(name, self.original, profiles, native, shortcuts)
+        validate("Nuevo")  # installed catalogue is not the configured source list
+        with self.assertRaisesRegex(ValueError, "añadida al sistema"):
+            validate("Nuevo", native=[("xkb", "es")], shortcuts=empty)
+        validate("Nuevo", native=[("xkb", "es")], shortcuts=rule)
+        with self.assertRaisesRegex(ValueError, "nombre"):
+            validate("Español", native=[("xkb", "es")], shortcuts=rule)
+        profile, _ = self.create()
+        self.original.write_text('default xkb_symbols "basic" { include "es" name[Group1] = "Otro"; };')
+        with self.assertRaisesRegex(ValueError, "mismos atajos"):
+            validate("Otro", profiles=[profile])
+        with self.assertRaisesRegex(ValueError, "nombre"):
+            validate("Nuevo", profiles=[profile], shortcuts=rule)
+        validate("Otro", profiles=[profile], shortcuts=rule)
+        self.original.write_text('default xkb_symbols "basic" { include "de" };')
+        validate("Otro", profiles=[profile])

@@ -254,11 +254,7 @@ def crear_menu():
         menu.append(Gtk.SeparatorMenuItem())
     for profile, source in profile_rows:
         item = Gtk.MenuItem(label=profile.get("name") or profile["id"])
-        if source is not None:
-            index, source_type, source_id = source
-            item.connect("activate", lambda _, i=index, t=source_type, s=source_id: activar_gnome_source(i, t, s))
-        else:
-            item.connect("activate", lambda _, p=profile: activar_profile(p))
+        item.connect("activate", lambda _, p=profile: activar_profile(p))
         menu.append(item)
     menu.append(Gtk.SeparatorMenuItem())
     item_complete = Gtk.MenuItem(label="Show full configuration")

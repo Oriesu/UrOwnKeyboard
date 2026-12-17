@@ -32,7 +32,7 @@ Ruta implementada para un perfil UOK:
 
 1. Importación: copia y valida el archivo XKB; guarda un perfil JSON de UOK.
 2. Publicación automática: instala y verifica el mapa en el catálogo XKB del usuario. No cambia la fuente activa ni escribe en el árbol XKB de sistema.
-3. GNOME: al seleccionar explícitamente el perfil, añade si falta una fuente `('xkb', '<id>')` a `org.gnome.desktop.input-sources`.
+3. GNOME Shell 50: al crear el perfil se refresca el catálogo XKB y añade si falta una fuente `('xkb', '<id>')` a `org.gnome.desktop.input-sources`.
 4. Activación: solicita a GNOME Shell/GSettings el cambio de fuente mediante el puente nativo cuando está disponible.
 5. Presentación: el indicador muestra un único perfil UOK y oculta su fuente técnica duplicada de la lista.
 

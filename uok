@@ -9,12 +9,12 @@ import subprocess
 from pathlib import Path
 import sys
 from uok_backends.profile_store import (
-    load_profiles, find_profile, find_duplicate,
+    load_profiles, find_profile, validate_new_configuration,
     delete_file_if_safe, create_published_profile,
 )
 from uok_backends.session import is_gnome_wayland
 from uok_backends.system_xkb_install import (
-    activate_profile_gnome_wayland,
+    activate_profile_gnome_wayland, register_profile_gnome_wayland,
     activate_gnome_source_id,
     ensure_profile_available_in_gnome,
     remove_profile_system_layout,
@@ -208,33 +208,35 @@ def cmd_import(args):
     if options:
         from uok_backends import bindings
         try:
-            live, drafts = bindings.project(bindings.parse_json(Path(options).read_text(encoding="utf-8")))
+            shortcut_data = bindings.parse_json(Path(options).read_text(encoding="utf-8"))
+            live, drafts = bindings.project(shortcut_data)
         except (ValueError, OSError) as exc:
             raise SystemExit(str(exc))
-    duplicate = find_duplicate(xkb_file)
-    if duplicate:
-        if options:
-            raise SystemExit("Ya existe esta distribución. Edita sus atajos en " + duplicate["name"])
-        if getattr(args, "print_id", False):
-            print(duplicate["id"])
-            print("Ya existe esta distribución; no se ha creado ni publicado otra copia.", file=sys.stderr)
-        else:
-            print(f"This configuration already exists: {duplicate['id']} — {duplicate['name']}")
-        return
     try:
+        sources = [(item[0], item[1], item[2] if len(item) > 2 else system_source_label(*item[:2]))
+                   for item in current_system_sources() if len(item) >= 2]
+        validate_new_configuration(name, xkb_file, load_profiles(PROFILES), sources,
+                                   shortcut_data if options else None)
         profile, sid = create_published_profile(
             name, xkb_file, PROFILES, USER_XKB,
             shortcuts=live if options and (live["bindings"] or live["reference"] != "original") else None,
             drafts=drafts if options else None)
-    except (user_xkb.PublicationError, OSError, ValueError, KeyError) as exc:
+    except (user_xkb.PublicationError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
         raise SystemExit("No se pudo crear y publicar la configuración: " + str(exc))
     layout_id = profile["id"]
+    registration = register_profile_gnome_wayland(profile) if is_gnome_wayland() else None
     if getattr(args, "print_id", False):
         print(layout_id)
         print("Publicada: " + sid, file=sys.stderr)
     else:
         print(f"Configuration imported: {layout_id}")
         print(f"Published user XKB layout: {sid}")
+    if registration is not None:
+        if registration.ok:
+            print("Añadida al selector de GNOME.", file=sys.stderr)
+        else:
+            print("Publicada, pero GNOME no confirmó su registro: " +
+                  " ".join(filter(None, (registration.message, registration.details))), file=sys.stderr)
     refresh_graphical_indicator()
 
 
@@ -245,10 +247,11 @@ def cmd_activate(args):
         if source:
             if source["source_type"] == "xkb":
                 for candidate in load_profiles():
-                    if "shortcuts" not in candidate or candidate.get("state_probe"):
+                    try:
+                        if source["source_id"] == user_xkb.published_source_id(candidate):
+                            return cmd_activate(argparse.Namespace(profile=candidate["id"]))
+                    except (user_xkb.PublicationError, OSError):
                         continue
-                    if source["source_id"] == user_xkb.source_id(candidate):
-                        return cmd_activate(argparse.Namespace(profile=candidate["id"]))
             return activate_system_source(source)
         raise SystemExit(f"Configuration or system source does not exist: {args.profile}")
     layout_id = profile["id"]

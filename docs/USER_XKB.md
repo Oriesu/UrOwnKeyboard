@@ -1,6 +1,6 @@
 # Experimental user XKB backend
 
-User scope, no sudo, no writes to the distribution's XKB files. Creation does not change GNOME source settings; explicit activation may register an owned source.
+User scope, no sudo, no writes to the distribution's XKB files. On GNOME Shell 50, creation publishes and attempts to register the owned source in the native selector without selecting it. Bridge v6 refreshes both cached XKB catalogues before registration; failures keep the publication and report the incomplete registration.
 
 ```bash
 uok import --name "Test UOK" --xkb ./test-symbols

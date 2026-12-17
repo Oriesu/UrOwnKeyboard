@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import tempfile
@@ -28,27 +27,6 @@ def safe_id(name):
     return name or "configuracion"
 
 
-def file_hash(path):
-    path = Path(path).expanduser()
-    hasher = hashlib.sha256()
-    with path.open("rb") as file:
-        for chunk in iter(lambda: file.read(1024 * 1024), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
-
-
-def same_file(a, b):
-    if not a and not b:
-        return True
-    if not a or not b:
-        return False
-    a = Path(a).expanduser()
-    b = Path(b).expanduser()
-    if not a.exists() or not b.exists():
-        return False
-    return file_hash(a) == file_hash(b)
-
-
 def load_profiles(profiles_dir=PROFILES):
     profiles = []
     for file in sorted(Path(profiles_dir).expanduser().glob("*.json")):
@@ -68,11 +46,72 @@ def find_profile(name_or_id, profiles_dir=PROFILES):
     return None
 
 
-def find_duplicate(xkb_file, profiles_dir=PROFILES):
-    for profile in load_profiles(profiles_dir):
-        if same_file(xkb_file, profile.get("xkb_file")):
-            return profile
-    return None
+def _name_identity(name):
+    return " ".join(unicodedata.normalize("NFKC", str(name or "")).casefold().split())
+
+
+def keymap_identity(text):
+    """Compare resolved XKB semantics, ignoring only section/group labels."""
+    text = re.sub(r'(?m)^(\s*xkb_(?:keycodes|types|compatibility|symbols|geometry))\s+"[^"]*"',
+                  r"\1", text)
+    text = re.sub(r'(?mi)^\s*name\s*\[\s*group\d+\s*\]\s*=\s*"(?:[^"\\]|\\.)*"\s*;\s*$', "", text)
+    return "\n".join(line.strip() for line in text.splitlines() if line.strip())
+
+
+def validate_new_configuration(name, xkb_file, profiles, native_sources, shortcut_data):
+    """Require a unique name AND a new map/shortcut combination.
+
+    Only configured system sources and saved UOK profiles count, not the
+    entire installed XKB catalogue. Compare compiled maps rather than
+    wrappers, comments or names inside a symbols file.
+    """
+    from . import layout_preview, bindings, references, profile_inventory, user_xkb
+    from .source_utils import source_id_to_include
+    import subprocess
+    profiles = list(profiles)
+    identity = _name_identity(name)
+    if not identity:
+        raise ValueError("Introduce un nombre distinto para la nueva configuración.")
+    empty = {"version": 2, "reference": "original", "rules": {}}
+    now = bindings.decode(shortcut_data or empty)
+    native_sources = list(native_sources)
+    labels = {(item[0], item[1]): item[2] for item in native_sources if len(item) > 2}
+    native, _ = profile_inventory.grouped_sources(
+        [(item[0], item[1]) for item in native_sources if len(item) >= 2], profiles)
+    for profile in profiles:
+        if identity in {_name_identity(profile.get("name")), _name_identity(profile.get("id"))}:
+            raise ValueError("Ya existe un perfil UOK con ese nombre. Elige otro nombre.")
+    catalogue = references.catalogue()
+    for _, kind, sid in native:
+        label = catalogue.get(sid, (sid, "", ""))[0]
+        if identity in {_name_identity(sid), _name_identity(label),
+                        _name_identity(labels.get((kind, sid)))}:
+            raise ValueError("Ese nombre pertenece a una fuente añadida al sistema. Elige otro nombre.")
+    candidate = keymap_identity(layout_preview.compile_layout("uok_preview", original=xkb_file))
+    for profile in profiles:
+        if not profile.get("xkb_file"):
+            continue
+        try:
+            old = bindings.load(profile)
+            if old != now:
+                continue
+            existing = keymap_identity(layout_preview.compile_profile(profile))
+        except (OSError, ValueError, KeyError, user_xkb.PublicationError, subprocess.TimeoutExpired):
+            continue  # Broken/experimental profiles cannot prove equivalence.
+        if existing == candidate:
+            raise ValueError("Ya existe una distribución con los mismos atajos: " + profile.get("name", profile["id"]))
+    if now == empty:
+        for _, kind, sid in native:
+            if kind != "xkb":
+                continue
+            try:
+                existing = keymap_identity(layout_preview.compile_layout(source_id_to_include(sid)))
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                continue
+            if existing == candidate:
+                raise ValueError("La distribución ya está añadida al sistema (" + sid +
+                                 "). Cambia la distribución o sus atajos.")
+    return
 
 
 def unique_layout_id(base_id, profiles_dir=PROFILES, user_xkb_dir=USER_XKB):

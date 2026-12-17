@@ -90,3 +90,53 @@ assert(manager._layoutInfos.uok_second.group === undefined, 'normal maps restore
         result = subprocess.run(["node", "--input-type=module"], input=script, text=True,
                                 capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_refresh_replaces_both_stale_catalogue_references(self):
+        code = (ROOT / "gnome-extension/extension.js").read_text()
+        code = "\n".join(line for line in code.splitlines() if not line.startswith("import "))
+        code = code.replace("export default class", "class")
+        setup = """
+const assert = (condition, message) => { if (!condition) throw Error(message); };
+const Extension = class {};
+const Config = {PACKAGE_VERSION: '50.0'};
+const known = new Set(['es','de']);
+const current = {type:'xkb',id:'es'};
+const old = {get_layout_info: id => [known.has(id),id,id,id,'']};
+const fresh = new Set(['es','de','uok_new']);
+const GnomeDesktop = {XkbInfo: class {
+    get_layout_info(id) { return [fresh.has(id),id,id,id,'']; }
+}};
+const keyboard = {_xkbInfo:old};
+let reloads=0;
+const sources = {_xkbInfo:old, inputSources:{0:current}, currentSource:current,
+    _settings:{inputSources:[current]}, reload() {
+        reloads++;
+        this.inputSources = Object.fromEntries(this._settings.inputSources
+            .filter(s => this._xkbInfo.get_layout_info(s.id)[0])
+            .map((s,i) => [i,s]));
+    }};
+const Keyboard = {getInputSourceManager:()=>sources};
+const KeyboardManager = {getKeyboardManager:()=>keyboard};
+const logError = e => { throw e; };
+"""
+        check = """
+const bridge = new UokInputSourceBridge();
+assert(!bridge.SourceAvailable('uok_new'), 'source initially hidden');
+assert(bridge.RefreshSource('uok_new'), 'new registry discovered');
+assert(reloads===0, 'not configured: no reload or selection');
+assert(sources._xkbInfo===keyboard._xkbInfo && sources._xkbInfo!==old, 'both caches refreshed');
+assert(sources.currentSource===current, 'current untouched');
+// Model the already-configured but filtered source that the user reported.
+sources._settings.inputSources.push({type:'xkb',id:'uok_new'});
+assert(bridge.RefreshSource('uok_new'), 'already configured new source refreshed');
+assert(reloads===1 && bridge.SourceAvailable('uok_new'), 'native selector now includes source');
+assert(sources.currentSource===current, 'current remains native');
+const existing=sources._xkbInfo;
+fresh.delete('es');
+assert(!bridge.RefreshSource('uok_new'), 'refuses a catalogue that loses native sources');
+assert(sources._xkbInfo===existing && keyboard._xkbInfo===existing, 'unchanged on rejection');
+assert(!bridge.RefreshSource('uok_missing'), 'missing layout refused');
+"""
+        result = subprocess.run(["node", "--input-type=module"], input=setup + code + check,
+                                text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)

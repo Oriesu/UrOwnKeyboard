@@ -198,6 +198,9 @@ class ProfileShortcutTests(unittest.TestCase):
         sid = user_xkb.publish(updated)
         with patch.object(system, "strict_gnome_sources", return_value=[("xkb", sid)]), \
              patch.object(bridge, "shortcuts_available", return_value=True), \
+             patch.object(bridge, "current_source", return_value=("xkb", sid)), \
+             patch.object(bridge, "source_available", return_value=True), \
+             patch.object(bridge, "confirm_source", return_value=True), \
              patch.object(bridge, "confirm_shortcut_plan", return_value=ActivationResult.fail("not loaded")), \
              patch.object(bridge, "activate_source") as activate:
             self.assertFalse(system.activate_profile_gnome_wayland(updated).ok)
@@ -210,6 +213,10 @@ class ProfileShortcutTests(unittest.TestCase):
         after = before + [("xkb", "uok_dvorak")]
         with patch.object(system, "strict_gnome_sources", side_effect=[before, after]), \
              patch.object(service.profile_removal, "_write_sources") as write, \
+             patch.object(bridge, "current_source", return_value=before[0]), \
+             patch.object(bridge, "source_available", return_value=False), \
+             patch.object(bridge, "refresh_source", return_value=True), \
+             patch.object(bridge, "confirm_source", return_value=True), \
              patch.object(bridge, "shortcuts_available", return_value=True), \
              patch.object(bridge, "confirm_shortcut_plan", return_value=ActivationResult.ok_result()), \
              patch.object(bridge, "activate_source", return_value=ActivationResult.ok_result()) as activate:
