@@ -150,7 +150,7 @@ def _owned_engines(package):
                 names.update(n.text for n in root.findall(".//engine/name") if n.text)
             except (OSError, ET.ParseError):
                 continue
-        if path.parent == Path("/usr/share/ibus-table/tables") and path.suffix == ".db":
+        if path.parent == Path("/usr/share/ibus-table/tables") and path.suffix == ".db" and path.is_file():
             names.add("table:" + path.stem)
     return names
 
@@ -163,9 +163,17 @@ def providers(packages, engine_ids):
         names = _owned_engines(package.name)
         names.update(KNOWN.get(package.name, ("", "", ()))[2])
         for engine in engine_ids:
-            if engine in names or (package.name == "ibus-m17n" and engine.startswith("m17n:")):
+            if engine in names or (engine.startswith("table:") and any(n.casefold() == engine.casefold() for n in names)) or (package.name == "ibus-m17n" and engine.startswith("m17n:")):
                 result.setdefault(engine, set()).add(package.name)
     return {engine: next(iter(names)) for engine, names in result.items() if len(names) == 1}
+
+
+def require_installed_engine(engine):
+    """The IBus registry is a cache, not proof of package installation."""
+    packages = package_inventory()
+    if engine not in providers(packages, {engine}):
+        raise ime.IMEError("No se ha verificado la instalación del motor " + engine
+                           + ". Instálalo antes de activarlo; la caché de IBus no es suficiente.")
 
 
 def catalog():
@@ -184,14 +192,18 @@ def catalog():
         warning = "; ".join(filter(None, (warning, str(exc))))
     result = []
     shown = set()
-    for engine, installed, configured in rows:
+    for engine, announced, configured in rows:
         package = owner.get(engine.id, "")
-        if package:
+        verified = bool(package and packages[package].installed)
+        if verified:
             shown.add(package)
+        # Keep configured missing sources visible for diagnosis, but never
+        # present a cached orphan as installed or eligible for activation.
+        if not verified and not configured and not engine.id.startswith("m17n:t:uok-"):
+            continue
         result.append(Row(engine.id, package, engine.label, engine.language,
-                          installed or bool(package and packages[package].installed),
-                          bool(package and packages[package].available), configured,
-                          current == ("ibus", engine.id), installed))
+                          verified, bool(package and packages[package].available), configured,
+                          current == ("ibus", engine.id), bool(announced and verified)))
     for package in packages.values():
         if package.name not in shown:
             result.append(Row("", package.name, package.label, package.language, package.installed,
@@ -325,4 +337,10 @@ def uninstall(package):
     remaining = package_inventory().get(package)
     if remaining and remaining.installed:
         raise ime.IMEError("No se confirmó la desinstalación.")
-    return ActivationResult.ok_result("Paquete desinstalado; se conservan los diccionarios del usuario.")
+    removed = {sid for sid in live | configured if owner.get(sid) == package}
+    try:
+        ime.refresh_registry(lambda engines: not any(e.id in removed for e in engines))
+    except ime.IMEError as exc:
+        return ActivationResult.ok_result("Paquete desinstalado; los motores sin instalación quedan bloqueados. "
+                                          "No se confirmó la recarga de IBus: " + str(exc))
+    return ActivationResult.ok_result("Paquete desinstalado y caché de IBus recargada; se conservan los diccionarios del usuario.")

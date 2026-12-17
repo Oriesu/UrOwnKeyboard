@@ -213,6 +213,8 @@ def show(parent=None):
             status.set_text("No se han recibido modos de escritura de IBus. Utiliza el selector nativo "
                             "de GNOME o actualiza UOK y vuelve a iniciar sesión.")
             return
+        if engine == "anthy":
+            rows = [row for row in rows if row["key"] not in ime.ANTHY_LATIN]
         chooser = Gtk.Dialog(title="Modo de escritura", transient_for=dialog, modal=True)
         chooser.add_button("Cancelar", Gtk.ResponseType.CANCEL)
         chooser.add_button("Aplicar", Gtk.ResponseType.OK)
@@ -259,6 +261,9 @@ def show(parent=None):
         return bool(row and current and current[0] == "xkb" and not row.ready
                     and ((row.custom and row.published) or (row.package and row.installed)))
 
+    def stale_source(row):
+        return bool(row and row.engine and row.configured and not row.present and not row.custom)
+
     def sensitivity(*_):
         row = selected()
         normal = bool(current and current[0] == "xkb")
@@ -266,9 +271,10 @@ def show(parent=None):
                 ((row.custom and supported and not row.published) or
                  (can_packages and row.package and row.available and not row.installed))))
         buttons["uninstall"].set_sensitive(bool(not busy and supported and normal and row and
-                ((row.custom and row.published) or (can_packages and row.package and row.installed))))
+                (stale_source(row) or (row.custom and row.published) or (can_packages and row.package and row.installed))))
         buttons["install"].set_label("Publicar" if row and row.custom else "Instalar")
-        buttons["uninstall"].set_label("Retirar publicación" if row and row.custom else "Desinstalar")
+        buttons["uninstall"].set_label("Retirar fuente" if stale_source(row) else
+                                       "Retirar publicación" if row and row.custom else "Desinstalar")
         buttons["activate"].set_sensitive(bool(not busy and supported and current and row and
                                                 (row.ready or can_refresh(row))))
         buttons["activate"].set_label("Reactivar" if row and row.engine and current == ("ibus", row.engine) else "Activar")
@@ -360,6 +366,7 @@ def show(parent=None):
         if busy or (not row and operation != "deactivate"):
             return
         ident = row.package if operation in ("install", "uninstall") else row.engine if row else ""
+        remove_stale = operation == "uninstall" and stale_source(row)
         refresh_needed = operation == "activate" and can_refresh(row)
         if refresh_needed:
             confirm = Gtk.MessageDialog(transient_for=dialog, modal=True,
@@ -372,7 +379,16 @@ def show(parent=None):
             confirm.destroy()
             if not accepted:
                 return
-        if operation in ("install", "uninstall") and row.custom:
+        if remove_stale:
+            confirm = Gtk.MessageDialog(transient_for=dialog, modal=True,
+                message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.OK_CANCEL,
+                text="¿Retirar la fuente no disponible " + row.label + "?",
+                secondary_text="Solo se quitará la fuente de GNOME; no se desinstalará ningún paquete.")
+            accepted = confirm.run() == Gtk.ResponseType.OK
+            confirm.destroy()
+            if not accepted:
+                return
+        elif operation in ("install", "uninstall") and row.custom:
             ident = row.custom
             confirm = Gtk.MessageDialog(transient_for=dialog, modal=True,
                 message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.OK_CANCEL,
@@ -388,7 +404,7 @@ def show(parent=None):
                 message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.OK_CANCEL,
                 text=("¿Desinstalar " if remove else "¿Instalar ") + ident + "?",
                 secondary_text=("El paquete puede proporcionar varios métodos. Se retirarán sus fuentes "
-                                "configuradas, sin borrar diccionarios personales ni otros paquetes."
+                                "configuradas y se recargará IBus en tu sesión, sin borrar diccionarios personales ni otros paquetes."
                                 if remove else "Se utilizarán los repositorios APT configurados y la autorización del sistema."))
             accepted = confirm.run() == Gtk.ResponseType.OK
             confirm.destroy()
@@ -403,6 +419,8 @@ def show(parent=None):
             try:
                 if operation == "deactivate":
                     result = ime.deactivate()
+                elif remove_stale:
+                    result = ime.remove(row.engine)
                 elif refresh_needed and row.custom:
                     result = native.activate(row.custom, refresh=True)
                 elif refresh_needed:

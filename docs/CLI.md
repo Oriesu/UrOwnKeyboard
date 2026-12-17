@@ -98,6 +98,22 @@ uok ime toggle anthy
 uok ime toggle
 ```
 
+El catálogo verifica la instalación mediante dpkg y la propiedad del motor;
+un anuncio obsoleto de IBus no permite activar ni añadir una fuente. La
+desinstalación recarga el registro de IBus desde escritura normal; si la recarga
+no se confirma, la activación del motor desinstalado permanece bloqueada.
+Las fuentes antiguas no disponibles se pueden retirar del gestor o con
+`uok ime remove ID` desde escritura normal.
+
+Al activar Anthy, UOK desasigna sus atajos nativos de alternancia entre
+escritura latina y composición (incluido Ctrl+,) en los tres preajustes.
+En libpinyin/libbopomofo desasigna la alternancia chino/inglés y configura inicio
+en chino. En motores ibus-table, como CangJie, desasigna la alternancia
+tabla/entrada directa y configura el modo tabla. Son preferencias persistentes del motor, no un interceptor; se
+conservan los atajos de conversión y candidatos y no se cambian los atajos de
+GNOME. Los motores sin un adaptador explícito mantienen sus propios atajos y
+se informa de esta limitación.
+
 La integración de mapa y modos requiere el puente v8 o posterior y una nueva sesión de
 GNOME si el puente anterior sigue cargado. La verificación en sesión real
 sigue pendiente.

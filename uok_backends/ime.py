@@ -267,7 +267,91 @@ def ensure_composition(engine):
     return "Motor seleccionado; modo de composición no confirmado. Elige Hiragana en Modo de escritura."
 
 
-def activate(engine):
+# Native, per-engine settings. The names come from the upstream schemas;
+# do not clear conversion, candidate-selection or unrelated desktop shortcuts.
+ANTHY_TOGGLES = {"on_off", "circle_input_mode", "latin_mode", "wide_latin_mode"}
+
+
+def _without_anthy_toggles(bindings):
+    return {key: ([] if key in ANTHY_TOGGLES else value)
+            for key, value in bindings.items()}
+
+
+def configure_native_shortcuts(engine):
+    """Disable the engine's independent composition/Latin toggle, where supported.
+
+    These are persistent user preferences (not an input event interceptor).
+    Unknown engines are reported explicitly rather than claiming exclusivity.
+    """
+    table = bool(re.fullmatch(r"table:[A-Za-z0-9_.+-]+", engine))
+    if engine not in {"anthy", "libpinyin", "libbopomofo"} and not table:
+        return "Atajos internos de este motor aún no gestionados por UOK."
+    try:
+        from gi.repository import Gio, GLib
+        source = Gio.SettingsSchemaSource.get_default()
+        name = ("org.freedesktop.ibus.engine.anthy.shortcut" if engine == "anthy"
+                else "org.freedesktop.ibus.engine.table" if table
+                else "com.github.libpinyin.ibus-libpinyin." + engine)
+        schema = source.lookup(name, True) if source else None
+        if not schema:
+            raise ValueError("esquema nativo no disponible: " + name)
+        path = "/org/freedesktop/ibus/engine/table/" + engine.removeprefix("table:") + "/" if table else None
+        settings = Gio.Settings.new_full(schema, None, path)
+        changes = {}
+        required = (("default", "atok", "wnn") if engine == "anthy" else
+                    ("keybindings", "inputmode") if table else ("main-switch", "init-chinese"))
+        if not all(schema.has_key(key) for key in required):
+            raise ValueError("esquema de atajos incompatible")
+        if engine == "anthy":
+            for key in required:
+                original = settings.get_value(key)
+                if original.get_type_string() != "a{sv}":
+                    raise ValueError("formato desconocido de atajos de Anthy")
+                bindings = original.unpack()
+                if not all(isinstance(v, list) and all(isinstance(x, str) for x in v)
+                           for v in bindings.values()):
+                    raise ValueError("formato desconocido de atajos de Anthy")
+                updated = _without_anthy_toggles(bindings)
+                if updated != bindings:
+                    changes[key] = GLib.Variant("a{sv}", {
+                        k: GLib.Variant("as", v) for k, v in updated.items()})
+        elif table:
+            # Table defaults vary by dictionary. Preserve only actual user
+            # overrides rather than freezing every generic schema default.
+            original = settings.get_user_value("keybindings")
+            bindings = original.unpack() if original is not None else {}
+            if not all(isinstance(v, list) and all(isinstance(x, str) for x in v)
+                       for v in bindings.values()):
+                raise ValueError("formato desconocido de atajos de tabla")
+            bindings["toggle_input_mode_on_off"] = []
+            changes = {"keybindings": GLib.Variant("a{sv}", {
+                           k: GLib.Variant("as", v) for k, v in bindings.items()}),
+                       "inputmode": GLib.Variant("i", 1)}
+        else:
+            # Empty accelerator matches no input; initialize in Chinese.
+            changes = {"main-switch": GLib.Variant("s", ""),
+                       "init-chinese": GLib.Variant("b", True)}
+        changes = {key: value for key, value in changes.items()
+                   if not settings.get_value(key).equal(value)}
+        if not all(settings.is_writable(key) for key in changes):
+            raise ValueError("preferencias nativas no modificables")
+        settings.delay()
+        for key, value in changes.items():
+            if not settings.set_value(key, value):
+                settings.revert()
+                raise ValueError("no se pudo desasignar " + key)
+        settings.apply()
+        Gio.Settings.sync()
+        if any(not settings.get_value(key).equal(value) for key, value in changes.items()):
+            raise ValueError("IBus no confirmó las preferencias")
+    except (ImportError, ValueError, TypeError, RuntimeError) as exc:
+        # Don't activate a known engine with competing toggles when policy
+        # could not be applied. No global bindings are touched.
+        raise IMEError("No se pudieron desactivar los atajos internos de " + engine + ": " + str(exc)) from exc
+    return "Atajos internos de activación desasignados."
+
+
+def _verify_installation(engine):
     if isinstance(engine, str) and engine.startswith("m17n:t:uok-"):
         from . import composition as c, composition_native as native
         ident = engine.removeprefix("m17n:t:uok-")
@@ -275,12 +359,19 @@ def activate(engine):
             native.validate_activation(ident)
         except (c.CompositionError, OSError) as exc:
             raise IMEError(str(exc)) from exc
+    from . import ime_packages
+    ime_packages.require_installed_engine(engine)
+    if engine not in {e.id for e in installed_engines()}:
+        raise IMEError("El motor no está anunciado actualmente por IBus.")
+
+
+def activate(engine):
     before, current = _ready(engine)
+    _verify_installation(engine)
+    native_detail = configure_native_shortcuts(engine)
     target = ("ibus", engine)
     if current[0] == "xkb":
         _remember_normal(current)
-    if target not in before:
-        add(engine)
     base = current if current[0] == "xkb" else _last_normal(before)
     if current[0] == "ibus":
         actual = ("xkb", bridge.ime_layout())
@@ -288,21 +379,41 @@ def activate(engine):
             base = actual
     if not base:
         raise IMEError("No hay distribución XKB normal que conservar.")
-    result = bridge.activate_ime(engine, base[1])
-    if not result.ok:
-        raise IMEError(result.message + (": " + result.details if result.details else ""))
-    for attempt in range(12):
-        observed = current_engine()
-        if observed == engine:
-            _remember_engine(engine)
-            detail = ensure_composition(engine)
-            return ActivationResult.ok_result("Motor IBus confirmado: " + engine
-                                             + ". " + (detail or "Comprueba su modo de escritura."))
-        if attempt < 11:
-            time.sleep(.2)
-    raise IMEError("GNOME seleccionó " + engine + ", pero IBus informa: "
-                   + (observed or "motor no verificable")
-                   + ". Prueba otra vez o cierra sesión y vuelve a entrar.")
+    added = target not in before
+    if added:
+        add(engine)
+    try:
+        result = bridge.activate_ime(engine, base[1])
+        if not result.ok:
+            raise IMEError(result.message + (": " + result.details if result.details else ""))
+        for attempt in range(12):
+            observed = current_engine()
+            if observed == engine:
+                _remember_engine(engine)
+                detail = ensure_composition(engine)
+                return ActivationResult.ok_result("Motor IBus confirmado: " + engine
+                                                 + ". " + (detail or "Comprueba su modo de escritura.")
+                                                 + " " + native_detail)
+            if attempt < 11:
+                time.sleep(.2)
+        raise IMEError("GNOME seleccionó " + engine + ", pero IBus informa: "
+                       + (observed or "motor no verificable") + ".")
+    except (IMEError, PublicationError, OSError) as exc:
+        # Never leave a newly registered, failed engine in GNOME if we can
+        # safely restore the exact previous selection and list.
+        if added and system.strict_gnome_sources() == before + [target]:
+            selected = bridge.current_source()
+            try:
+                if selected == target:
+                    restored = (bridge.activate_source(*current) if current[0] == "xkb"
+                                else bridge.activate_ime(current[1], base[1]))
+                    if not restored.ok:
+                        raise IMEError(restored.message)
+                if bridge.current_source() == current:
+                    remove(engine)
+            except (IMEError, PublicationError, OSError) as rollback:
+                raise IMEError(f"{exc} No se pudo revertir la fuente añadida: {rollback}") from exc
+        raise
 
 
 def deactivate():
@@ -331,12 +442,11 @@ def _change(engine, adding):
     before, current = _ready(engine)
     target = ("ibus", engine)
     if adding:
+        _verify_installation(engine)
         if target in before:
             if bridge.has_input_source(*target) is not True:
                 raise IMEError("El motor está configurado, pero GNOME no confirma que esté disponible.")
             return ActivationResult.ok_result("El motor ya está añadido.")
-        if engine not in {e.id for e in installed_engines()}:
-            raise IMEError("El motor no está instalado o IBus no lo anuncia.")
         after = before + [target]
     else:
         if target not in before:

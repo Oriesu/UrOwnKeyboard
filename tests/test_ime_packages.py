@@ -98,10 +98,14 @@ class PackageTests(unittest.TestCase):
              patch.object(ime, "installed_engines", return_value=[]), \
              patch.object(pk, "providers", return_value={"mozc-jp": "ibus-mozc", "libpinyin": "ibus-libpinyin"}), \
              patch.object(pk, "_run", return_value=simulation), patch.object(pk, "_privileged") as action, \
-             patch.object(ime.profile_removal, "_write_sources") as write, patch.object(ime, "_confirm", return_value=True):
+             patch.object(ime.profile_removal, "_write_sources") as write, patch.object(ime, "_confirm", return_value=True), \
+             patch.object(ime, "refresh_registry") as refresh:
             self.assertTrue(pk.uninstall("ibus-mozc").ok)
         write.assert_called_once_with(sources, [sources[0], sources[2]])
         action.assert_called_once_with(["/usr/bin/dpkg", "--remove", "ibus-mozc"])
+        predicate = refresh.call_args.args[0]
+        self.assertFalse(predicate([ime.Engine("mozc-jp", "Mozc", "Japanese")]))
+        self.assertTrue(predicate([ime.Engine("libpinyin", "Pinyin", "Chinese")]))
 
     def test_activate_installed_package_waits_for_real_engine(self):
         anthy = pk.Package("ibus-anthy", "Anthy", "Japanese", True, True)
@@ -129,3 +133,23 @@ class PackageTests(unittest.TestCase):
                 pk.activate_package(self.installed.name)
         reloader.assert_not_called()
         activate.assert_not_called()
+
+
+    def test_cached_uninstalled_engine_not_ready_or_installed(self):
+        engine = ime.Engine("mozc-jp", "Mozc", "Japanese")
+        with patch.object(ime, "inventory", return_value=([(engine, True, True)], "")), \
+             patch.object(pk, "package_inventory", return_value={self.available.name: self.available}), \
+             patch.object(ime, "is_gnome_wayland", return_value=True), \
+             patch.object(ime.bridge, "current_source", return_value=("xkb", "es")):
+            rows, _, _ = pk.catalog()
+            ghost = next(row for row in rows if row.engine)
+            self.assertFalse(ghost.present)
+            self.assertFalse(ghost.ready)
+            with self.assertRaises(ime.IMEError):
+                pk.require_installed_engine(engine.id)
+
+    def test_verified_table_owner_matches_engine_case(self):
+        item = pk.Package("ibus-table-cangjie3", "Cangjie3", "Chinese", True, True)
+        with patch.object(pk, "_owned_engines", return_value={"table:cangjie3"}):
+            self.assertEqual(pk.providers({item.name: item}, {"table:Cangjie3"}),
+                             {"table:Cangjie3": item.name})

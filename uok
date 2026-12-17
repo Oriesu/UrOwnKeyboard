@@ -585,10 +585,12 @@ def cmd_ime(args):
     from uok_backends import ime
     try:
         if args.operation == "list":
-            rows, warning = ime.inventory()
-            for engine, installed, configured in rows:
-                print(f"{engine.id} — {engine.label} ({engine.language or 'idioma desconocido'})"
-                      f" [{'añadido' if configured else 'disponible' if installed else 'no confirmado'}]")
+            from uok_backends import ime_packages
+            catalog, warning, current = ime_packages.catalog()
+            rows = [row for row in catalog if row.engine and (row.present or row.configured)]
+            for row in rows:
+                status, _ = ime_packages.display_state(row, current, ime.current_engine() if row.active else None)
+                print(f"{row.engine} — {row.label} ({row.language or 'idioma desconocido'}) [{status}]")
             if warning:
                 print(warning, file=sys.stderr)
             if not rows:
@@ -597,7 +599,7 @@ def cmd_ime(args):
             from uok_backends import ime_packages
             rows, warning, current = ime_packages.catalog()
             for row in rows:
-                state = "activo" if row.active else ("publicado" if row.published else "local") if row.custom else ("instalado" if row.ready else "pendiente de IBus") if row.installed else "disponible" if row.available else "no confirmado"
+                state, _ = ime_packages.display_state(row, current, ime.current_engine() if row.active else None)
                 print(f"{row.engine or row.package} — {row.label} ({row.language}) [{state}]"
                       + (f" paquete: {row.package}" if row.package else ""))
             if warning:

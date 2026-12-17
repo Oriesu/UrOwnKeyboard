@@ -29,6 +29,8 @@ class IMETests(unittest.TestCase):
                                 side_effect=lambda *target: target in self.sources).start()
         self.write = patch.object(ime.profile_removal, "_write_sources", side_effect=self.set_sources).start()
         self.installed = patch.object(ime, "installed_engines", return_value=ime.parse_engines(CATALOG)).start()
+        self.owner = patch("uok_backends.ime_packages.require_installed_engine").start()
+        patch.object(ime, "configure_native_shortcuts", return_value="").start()
         self.remember = patch.object(ime, "_remember_normal").start()
         patch.object(ime, "_remember_engine").start()
         patch.object(bridge, "ime_layout", return_value=None).start()
@@ -110,6 +112,24 @@ class IMETests(unittest.TestCase):
              patch.object(bridge, "activate_ime", return_value=ActivationResult.ok_result()):
             with self.assertRaisesRegex(ime.IMEError, "IBus informa"):
                 ime.activate("mozc-jp")
+
+    def test_cached_uninstalled_engine_cannot_be_registered_or_activated(self):
+        self.owner.side_effect = ime.IMEError("instalación no verificada")
+        for operation in (ime.add, ime.activate):
+            with self.assertRaisesRegex(ime.IMEError, "instalación"):
+                operation("libpinyin")
+        self.sources.append(self.target)
+        with self.assertRaises(ime.IMEError):
+            ime.activate("libpinyin")
+        self.write.assert_not_called()
+
+    def test_failed_activation_removes_new_source(self):
+        with patch.object(ime, "current_engine", return_value="xkb:es::spa"), \
+             patch.object(ime.time, "sleep"), \
+             patch.object(bridge, "activate_ime", return_value=ActivationResult.ok_result()):
+            with self.assertRaisesRegex(ime.IMEError, "IBus informa"):
+                ime.activate("libpinyin")
+        self.assertEqual(self.sources, self.before)
 
     def test_deactivate_restores_previous_xkb_without_removing_sources(self):
         self.current = self.sources[1]
@@ -242,3 +262,17 @@ class CompositionModeTests(unittest.TestCase):
                 [self.hira, self.latin], [dict(self.hira, checked=True)]]), \
              patch.object(bridge, "set_ime_property", return_value=True):
             self.assertTrue(ime.set_mode("anthy", self.hira["key"]))
+
+
+class NativeShortcutTests(unittest.TestCase):
+    def test_anthy_only_disables_composition_toggles(self):
+        bindings = {"circle_input_mode": ["Ctrl+comma", "Ctrl+less"], "on_off": ["F10"],
+                    "latin_mode": ["Alt+L"], "circle_kana_mode": ["Ctrl+greater"],
+                    "convert": ["space"], "select_next_candidate": ["Down"]}
+        result = ime._without_anthy_toggles(bindings)
+        self.assertEqual(result["circle_input_mode"], [])
+        self.assertEqual(result["on_off"], [])
+        self.assertEqual(result["latin_mode"], [])
+        for key in ("circle_kana_mode", "convert", "select_next_candidate"):
+            self.assertEqual(result[key], bindings[key])
+        self.assertEqual(bindings["circle_input_mode"], ["Ctrl+comma", "Ctrl+less"])
