@@ -50,11 +50,14 @@ class ShortcutPanelTests(unittest.TestCase):
               "subprocess": SimpleNamespace(run=run, PIPE=subprocess.PIPE), "json": json,
               "CURRENT_PROFILE": ROOT / "current.json", "CONFIG": ROOT,
               "load_xkb_sources": Mock(return_value=["new"])}
-        exec(compile(ast.Module(body=[fn], type_ignores=[]), "<editor>", "exec"), ns)
-        obj = SimpleNamespace(shortcut_panel=None, changes={},
+        finish = next(node for cls in module.body if isinstance(cls, ast.ClassDef)
+                      for node in cls.body if getattr(node, "name", "") == "finish_save")
+        exec(compile(ast.Module(body=[fn, finish], type_ignores=[]), "<editor>", "exec"), ns)
+        obj = SimpleNamespace(shortcut_panel=None, changes={}, mode="new",
             warn_if_no_changes=Mock(return_value=False), layout_name=Mock(return_value="Copia"),
             build_xkb=Mock(return_value="symbols"), sources_search=Mock(),
             rebuild_sources_list=Mock(), select_source=Mock(), message=Mock())
+        obj.finish_save = lambda *args: ns["finish_save"](obj, *args)
         ns["on_save"](obj, None)
         obj.warn_if_no_changes.assert_not_called()
         self.assertIn("--print-id", run.call_args.args[0])

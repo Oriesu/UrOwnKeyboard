@@ -103,6 +103,8 @@ class ProfileCreationTests(unittest.TestCase):
             validate("Otro", profiles=[profile])
         with self.assertRaisesRegex(ValueError, "nombre"):
             validate("Nuevo", profiles=[profile], shortcuts=rule)
+        profile_store.validate_new_configuration("Nuevo", self.original, [profile], [],
+                                                 empty, exclude_id=profile["id"])
         validate("Otro", profiles=[profile], shortcuts=rule)
         self.original.write_text('default xkb_symbols "basic" { include "de" };')
         validate("Otro", profiles=[profile])

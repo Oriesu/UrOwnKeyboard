@@ -48,9 +48,10 @@ class ShortcutPanel(Gtk.Box):
     """One working copy per selected layout. Persist only on explicit save."""
     def __init__(self, parent, profile=None, name="", create=None, positions=None,
                  functions=None, keypad=None, original_symbols=None, geometry=None,
-                 original_keymap=None, hardware=None, captured=()):
+                 original_keymap=None, hardware=None, captured=(), *, show_save=True, on_change=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=8)
         self.window = parent
+        self.on_change = on_change
         self.profile = profile
         self.data = b.load(profile) if profile else b.decode(
             {"version": 2, "reference": "original", "rules": {}})
@@ -63,8 +64,9 @@ class ShortcutPanel(Gtk.Box):
         self.notebook = Gtk.Notebook()
         self.notebook.set_scrollable(True)
         self.notebook.set_tab_pos(Gtk.PositionType.TOP)
-        self.notebook.set_action_widget(self.save_btn, Gtk.PackType.END)
-        self.save_btn.show()
+        if show_save:
+            self.notebook.set_action_widget(self.save_btn, Gtk.PackType.END)
+            self.save_btn.show()
         self.pack_start(self.notebook, True, True, 0)
         refs = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=4)
         self.ref_search = Gtk.SearchEntry(placeholder_text="Buscar distribución de referencia o variante…")
@@ -376,6 +378,8 @@ class ShortcutPanel(Gtk.Box):
         note = self.name + " · " + note
         self.status.set_text(note)
         self.status.set_tooltip_text(note)
+        if self.on_change:
+            self.on_change()
         self.refresh_keys(drafts)
         for name, (category, label, combo_key) in b.CATALOG.items():
             if self.category.get_active_text() not in ("Todas", category):

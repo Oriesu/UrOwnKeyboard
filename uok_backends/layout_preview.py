@@ -229,3 +229,24 @@ def verify_keypad_edit(source, code, symbols):
                                      f"{'+'.join(modifiers) or 'Normal'} "
                                      f"(NumLock {'activo' if num_lock else 'inactivo'}): {actual}. "
                                      "Comprueba que la distribución base dispone de AltGr.")
+
+
+def edit_symbols_source(source, declarations):
+    """Append overrides inside the sole symbols section, preserving includes.
+    Quoted strings and comments cannot be mistaken for section delimiters.
+    """
+    token = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\bxkb_symbols\b|[{}]', re.S)
+    tokens = [m for m in token.finditer(source)
+              if not m.group().startswith(("//", "/*", '"'))]
+    sections = [i for i, m in enumerate(tokens) if m.group() == "xkb_symbols"]
+    if len(sections) != 1:
+        raise ValueError("La edición directa requiere un archivo XKB con una sola sección de símbolos")
+    start = sections[0] + 1
+    if start >= len(tokens) or tokens[start].group() != "{":
+        raise ValueError("Sección XKB inválida")
+    depth = 0
+    for m in tokens[start:]:
+        depth += 1 if m.group() == "{" else -1 if m.group() == "}" else 0
+        if depth == 0:
+            return source[:m.start()] + "\n" + "\n".join(declarations) + "\n" + source[m.start():]
+    raise ValueError("Sección XKB sin cierre")

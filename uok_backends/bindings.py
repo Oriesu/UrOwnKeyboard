@@ -197,11 +197,11 @@ def project(data):
     return live, drafts
 
 
-def save(profile, data, directory):
+def save(profile, data, directory, **kwargs):
     live, drafts = project(data)
     if not live["bindings"] and live["reference"] == "original":
         live = None
-    return service.save(profile, live, directory, drafts=drafts)
+    return service.save(profile, live, directory, drafts=drafts, **kwargs)
 
 
 def display_target(symbol):

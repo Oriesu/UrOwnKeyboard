@@ -78,7 +78,7 @@ La limpieza real modifica fuentes GNOME y, cuando corresponde, archivos XKB de s
 
 El indicador muestra fuentes de sistema y perfiles UOK. Desde él puedes activar una configuración, consultar su estado, abrir el editor, importar perfiles, acceder a los ajustes del escritorio, eliminar un perfil o recargar la lista.
 
-El editor se abre con `uok editor` o desde **New configuration → Open visual editor**. Permite partir de una fuente existente, modificar símbolos por tecla y niveles, capturar teclas adicionales, personalizar atajos, exportar XKB y guardar el resultado como perfil UOK.
+El editor se abre con `uok editor` o desde **New configuration → Open visual editor**. Permite partir de una fuente existente, modificar símbolos por tecla y niveles, capturar teclas adicionales, personalizar atajos, exportar XKB y guardar el resultado como perfil UOK. La barra superior separa **Editar configuración** (actualiza el mismo perfil) y **Nueva configuración** (crea y publica otro perfil con su distribución y sus atajos).
 
 En **GNOME Wayland**, «Añadir configuración» publica el perfil en el catálogo XKB del usuario. En GNOME Shell 50, el puente refresca el catálogo y registra la nueva fuente sin seleccionarla. Elegirla en el indicador la activa. Si GNOME no confirma el registro, el perfil publicado se conserva y se informa del problema.
 

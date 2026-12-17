@@ -183,11 +183,17 @@ si GNOME sigue usando una versión anterior.
 ## Acciones, secuencias y macros
 
 En el editor selecciona una distribución en la barra lateral. Debajo del
-teclado encontrarás sus atajos. «Guardar atajos» actualiza el perfil existente.
-Sobre una fuente del sistema, «Crear copia UOK» guarda una configuración
-nueva con el nombre indicado arriba. La distribución del sistema queda intacta.
-Al cambiar de fuente o cerrar el editor se pide confirmación si hay
-cambios de símbolos o atajos sin guardar; cancelar conserva ambos borradores.
+teclado encontrarás sus atajos. La barra superior distingue dos operaciones:
+- «Editar configuración», disponible para perfiles UOK: «Guardar configuración»
+  conserva el ID y guarda el nombre, los símbolos y los atajos pendientes.
+  «Guardar atajos» actualiza únicamente los atajos del mismo perfil.
+- «Nueva configuración»: el perfil base queda intacto; «Añadir configuración»
+  guarda y publica una nueva configuración con sus atajos en una operación.
+  No hay botón de guardado de atajos independiente en este modo.
+Al cambiar de modo, fuente o cerrar el editor se pide confirmación si hay
+cambios de nombre, símbolos o atajos sin guardar; cancelar conserva los borradores.
+La edición directa rechaza archivos ajenos, compartidos y dependencias de
+otros perfiles, y requiere una sola sección de símbolos XKB.
 La CLI admite también `uok import --name N --xkb archivo --shortcuts atajos.json`.
 También puedes abrirla directamente con `uok shortcuts edit ID`. El teclado
 muestra posiciones del mapa XKB, con etiquetas QWERTY orientativas.

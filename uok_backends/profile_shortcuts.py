@@ -82,12 +82,13 @@ def _local_path(profile, profiles_dir):
     return path
 
 
-def save(profile, data, profiles_dir, *, drafts=None):
+def save(profile, data, profiles_dir, *, drafts=None, name=None, symbols=None,
+         expected_symbols=None, symbols_dirs=()):
     """Update an ordinary local profile and its existing owned publication.
 
     Validate all groups first. If the published source is active, switch to
-    a configured fallback. Preserve the source list and original symbols.
-    On an ordinary publish failure the profile JSON is restored.
+    a configured fallback. Preserve the source list and the profile ID.
+    On an ordinary publish failure the profile JSON and local symbols are restored.
     Return whether a configured source needs a refreshed Shell plan.
     """
     ordinary(profile)
@@ -97,6 +98,40 @@ def save(profile, data, profiles_dir, *, drafts=None):
     if raw is None or json.loads(raw) != old:
         raise ValueError("Profile changed; reopen it and retry")
     updated = dict(old)
+    if name is not None:
+        if not name.strip() or any(ord(ch) < 32 for ch in name):
+            raise ValueError("Nombre de configuración no válido")
+        updated["name"] = name.strip()
+    symbol_path = None
+    original_symbols = None
+    if symbols is not None:
+        symbol_path = Path(old["xkb_file"])
+        if (symbol_path.name != profile["id"] or symbol_path.is_symlink() or
+                symbol_path.parent.resolve() not in {Path(d).resolve() for d in symbols_dirs} or
+                symbol_path.parent.resolve() != symbol_path.parent):
+            raise ValueError("Solo se pueden editar archivos de distribución propios de UOK")
+        from .profile_store import load_profiles
+        import re
+        for other in load_profiles(profiles_dir):
+            if other["id"] == profile["id"] or not other.get("xkb_file"):
+                continue
+            other_path = Path(other["xkb_file"])
+            if other_path.resolve() == symbol_path.resolve():
+                raise ValueError("El archivo XKB está compartido con otro perfil")
+            # Older versions created wrappers including the original profile.
+            # Do not silently change a different configuration through an include.
+            try:
+                contents = other_path.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                continue
+            for include in re.findall(r'\binclude\s+"([^"]+)"', contents):
+                if re.search(r'(?:^|[+|!])' + re.escape(profile["id"]) + r'(?=$|[(:+|!])', include):
+                    raise ValueError("Otra configuración depende de esta distribución: " + other["name"])
+        original_symbols = user_xkb.read_file(symbol_path)
+        if original_symbols is None or original_symbols != expected_symbols:
+            raise ValueError("La distribución cambió; vuelve a abrirla antes de guardar")
+        if symbols == original_symbols:
+            symbols = None
     if data is None:
         updated.pop("shortcuts", None)
     else:
@@ -106,15 +141,26 @@ def save(profile, data, profiles_dir, *, drafts=None):
             updated["shortcut_drafts"] = drafts
         else:
             updated.pop("shortcut_drafts", None)
-    if updated == old:
+    if updated == old and symbols is None:
         return False
 
-    if updated.get("shortcuts") == old.get("shortcuts"):
+    if (symbols is None and updated.get("name") == old.get("name") and
+            updated.get("shortcuts") == old.get("shortcuts")):
         user_xkb.atomic_write(path, (json.dumps(updated, indent=2, ensure_ascii=False) + "\n").encode())
         return False
 
     # Compile before any local or native changes, even for an unpublished profile.
-    if "shortcuts" in updated:
+    if symbols is not None:
+        import tempfile
+        from . import layout_preview
+        with tempfile.TemporaryDirectory(prefix="uok-edit-") as directory:
+            candidate = Path(directory) / "symbols"
+            candidate.write_bytes(symbols)
+            layout_preview.compile_layout("uok_preview", original=candidate)
+            staged = dict(updated, xkb_file=str(candidate))
+            data_bytes = user_xkb.publication_data(staged)
+            user_xkb.validate(user_xkb.user_root(), user_xkb.source_id(profile), data_bytes)
+    elif "shortcuts" in updated:
         user_xkb.publication_data(updated)
     sid = user_xkb.source_id(profile)
     published = user_xkb.published_source_id(profile)
@@ -149,17 +195,26 @@ def save(profile, data, profiles_dir, *, drafts=None):
     if user_xkb.read_file(path) != raw:
         raise ValueError("Profile changed concurrently; retry")
     saved = (json.dumps(updated, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-    user_xkb.atomic_write(path, saved)
+    if symbols is not None and user_xkb.read_file(symbol_path) != original_symbols:
+        raise ValueError("La distribución cambió durante la operación; vuelve a abrirla")
     try:
+        if symbols is not None:
+            user_xkb.atomic_write(symbol_path, symbols)
+        user_xkb.atomic_write(path, saved)
         if published:
             user_xkb.publish(updated)
     except Exception:
         if user_xkb.read_file(path) == saved:
             user_xkb.atomic_write(path, raw)
+        if symbols is not None and user_xkb.read_file(symbol_path) == symbols:
+            user_xkb.atomic_write(symbol_path, original_symbols)
         raise
-    if user_xkb.read_file(path) != saved:
+    if (user_xkb.read_file(path) != saved or
+            (symbols is not None and user_xkb.read_file(symbol_path) != symbols)):
         raise user_xkb.PublicationError("Profile changed during publication; reopen it and update before activating")
     if configured:
+        if updated.get("name") != old.get("name") and not bridge.refresh_source(sid):
+            raise user_xkb.PublicationError("Configuración guardada y publicada, pero GNOME no actualizó su nombre. Reinicia la sesión.")
         if "shortcuts" in updated:
             token = user_xkb.shortcut_token(updated)
             if not token or not bridge.confirm_shortcut_plan(sid, token).ok:

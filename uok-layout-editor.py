@@ -516,6 +516,13 @@ class UokLayoutEditor(Gtk.Window):
         self.include_name = xkb_include_from_current()
         self.changes = {}
         self.saved_changes = {}
+        self.mode = "new"
+        self.mode_preference = None
+        self.selected_item = None
+        self.base_profile = None
+        self.base_source_bytes = None
+        self.saved_name = "Mi teclado visual"
+        self.switching_mode = False
         self.buttons = {}
         self.extra_keys = []
         self.captured_special = set()
@@ -539,6 +546,17 @@ class UokLayoutEditor(Gtk.Window):
         right.set_hexpand(True)
         right.set_vexpand(True)
         root_paned.pack2(right, resize=True, shrink=False)
+        mode_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0, margin=8)
+        mode_bar.get_style_context().add_class("linked")
+        self.edit_mode_btn = Gtk.RadioButton.new_with_label_from_widget(None, "Editar configuración")
+        self.new_mode_btn = Gtk.RadioButton.new_with_label_from_widget(self.edit_mode_btn, "Nueva configuración")
+        for mode, btn in (("edit", self.edit_mode_btn), ("new", self.new_mode_btn)):
+            btn.set_mode(False)
+            mode_bar.pack_start(btn, False, False, 0)
+            btn.connect("toggled", self.on_mode_toggle, mode)
+        self.new_mode_btn.set_active(True)
+        self.edit_mode_btn.set_sensitive(False)
+        right.pack_start(mode_bar, False, False, 0)
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         header.set_margin_top(8)
         header.set_margin_bottom(8)
@@ -574,6 +592,7 @@ class UokLayoutEditor(Gtk.Window):
         self.name_entry = Gtk.Entry()
         self.name_entry.set_text("Mi teclado visual")
         self.name_entry.set_hexpand(True)
+        self.name_entry.connect("changed", lambda *_: self.update_save_button())
         header.pack_start(self.name_entry, True, True, 0)
         add_btn = Gtk.Button(label="Añadir tecla física…")
         add_btn.connect("clicked", self.on_add_physical_key)
@@ -581,9 +600,10 @@ class UokLayoutEditor(Gtk.Window):
         export_btn = Gtk.Button(label="Exportar XKB…")
         export_btn.connect("clicked", self.on_export_xkb)
         header.pack_start(export_btn, False, False, 0)
-        save_btn = Gtk.Button(label="Añadir configuración")
-        save_btn.connect("clicked", self.on_save)
-        header.pack_start(save_btn, False, False, 0)
+        self.save_btn = Gtk.Button(label="Añadir configuración")
+        self.save_btn.get_style_context().add_class("suggested-action")
+        self.save_btn.connect("clicked", self.on_save)
+        header.pack_start(self.save_btn, False, False, 0)
         # Separador redimensionable teclado/atajos.
         right_paned = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
         right_paned.set_wide_handle(True)
@@ -767,6 +787,33 @@ class UokLayoutEditor(Gtk.Window):
             if silent:
                 self.sources_list.handler_unblock(self.select_handler)
 
+    def update_save_button(self):
+        if not hasattr(self, "save_btn"):
+            return
+        editing = self.mode == "edit"
+        self.save_btn.set_label("Guardar configuración" if editing else "Añadir configuración")
+        dirty = (self.changes != self.saved_changes or self.layout_name() != self.saved_name or
+                 bool(self.shortcut_panel and self.shortcut_panel.dirty))
+        self.save_btn.set_sensitive(bool(self.name_entry.get_text().strip()) and
+                                    (not editing or (self.base_profile is not None and dirty)))
+
+    def sync_mode_buttons(self):
+        self.switching_mode = True
+        try:
+            self.edit_mode_btn.set_sensitive(self.base_profile is not None)
+            (self.edit_mode_btn if self.mode == "edit" else self.new_mode_btn).set_active(True)
+        finally:
+            self.switching_mode = False
+
+    def on_mode_toggle(self, button, mode):
+        if self.switching_mode or not button.get_active() or not self.selected_item or mode == self.mode:
+            return
+        previous = self.mode_preference
+        self.mode_preference = mode
+        if not self.load_source_item(self.selected_item):
+            self.mode_preference = previous
+            self.sync_mode_buttons()
+
     def load_source_item(self, item):
         include = item.get("include", "") or item.get("source_id", "") or item.get("id", "")
         kind = item.get("kind", "")
@@ -776,11 +823,14 @@ class UokLayoutEditor(Gtk.Window):
         # suele ser un wrapper con include "...", y puede contener pocas o
         # ninguna tecla redefinida. Compilamos primero el layout completo.
         profile_id = item.get("source_id") if is_uok_item else None
+        profile = None
+        source_bytes = None
         if is_uok_item:
             profile = next((p for p in profile_store.load_profiles(CONFIG / "profiles")
                             if p.get("id") == profile_id), None)
             if profile:
                 try:
+                    source_bytes = user_xkb.read_file(Path(profile["xkb_file"]))
                     text = layout_preview.compile_profile(profile)
                 except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                     self.message("No se pudo compilar la distribución UOK", str(exc), Gtk.MessageType.ERROR)
@@ -803,6 +853,11 @@ class UokLayoutEditor(Gtk.Window):
         if not self.can_leave_edits():
             return False
         self.shortcut_profile_id = profile_id
+        self.selected_item = item
+        self.base_profile = profile
+        self.base_source_bytes = source_bytes
+        self.mode = "edit" if profile and self.mode_preference != "new" else "new"
+        self.sync_mode_buttons()
         self.base_keymap = text
         self.base_symbols = parsed
         self.layout_keycodes = parse_keycodes(text)
@@ -816,7 +871,12 @@ class UokLayoutEditor(Gtk.Window):
         self.changes.clear()
         self.saved_changes.clear()
         self.buttons.clear()
-        self.show_shortcuts(profile_id, item.get("label") or include)
+        label = item.get("label") or include
+        self.saved_name = (profile["name"] if self.mode == "edit" else
+                           label + " (copia nueva)")
+        self.name_entry.set_text(self.saved_name)
+        self.show_shortcuts(profile_id, label)
+        self.update_save_button()
         self.base_label.set_text(f"Base: {self.include_name}")
         self.draw_keyboard()
         return True
@@ -918,6 +978,7 @@ class UokLayoutEditor(Gtk.Window):
         return keycap_symbol(symbols, fallback)
 
     def refresh_button(self, code):
+        self.update_save_button()
         if code in self.buttons:
             btn, fallback = self.buttons[code]
             btn.set_label(self.button_label(code, fallback))
@@ -1026,17 +1087,23 @@ class UokLayoutEditor(Gtk.Window):
 
     def build_xkb(self, name, *, changes=None):
         changes = self.changes if changes is None else changes
-        lines = ['default partial alphanumeric_keys modifier_keys','xkb_symbols "basic" {',f'    include "{self.include_name}"',
-            f'    name[Group1] = {json.dumps(name, ensure_ascii=False)};','',]
+        lines = [f'    name[Group1] = {json.dumps(name, ensure_ascii=False)};','']
         for code in sorted(changes):
             symbols = changes[code]
             if (code in physical_keys.KEYPAD_CODES - {"NMLK"} and
                     any(s != "NoSymbol" for s in symbols[2:])):
                 lines.append("    " + layout_preview.keypad_declaration(code, symbols))
             else:
-                lines.append(f'    key <{code}> {{ [ {", ".join(symbols[:4])} ] }};')
-        lines.extend(['};', ''])
-        return "\n".join(lines)
+                lines.append(f'    override key <{code}> {{ [ {", ".join(symbols[:4])} ] }};')
+        if self.base_source_bytes is not None:
+            try:
+                return layout_preview.edit_symbols_source(self.base_source_bytes.decode("utf-8"), lines)
+            except ValueError:
+                if self.mode == "edit":
+                    raise
+        return "\n".join(['default partial alphanumeric_keys modifier_keys',
+                          'xkb_symbols "basic" {', f'    include "{self.include_name}"',
+                          *lines, '};', ''])
 
     def message(self, title, text, kind=Gtk.MessageType.INFO):
         dialog = Gtk.MessageDialog(transient_for=self,flags=0,message_type=kind,buttons=Gtk.ButtonsType.OK,text=title)
@@ -1046,7 +1113,11 @@ class UokLayoutEditor(Gtk.Window):
 
     def on_export_xkb(self, _button):
         name = self.layout_name()
-        content = self.build_xkb(name)
+        try:
+            content = self.build_xkb(name)
+        except (ValueError, OSError) as exc:
+            self.message("No se pudo exportar la distribución", str(exc), Gtk.MessageType.ERROR)
+            return
         chooser = Gtk.FileChooserDialog(title="Exportar archivo XKB",transient_for=self,action=Gtk.FileChooserAction.SAVE)
         chooser.add_buttons("Cancelar", Gtk.ResponseType.CANCEL, "Exportar", Gtk.ResponseType.OK)
         chooser.set_do_overwrite_confirmation(True)
@@ -1065,6 +1136,8 @@ class UokLayoutEditor(Gtk.Window):
             pending.append("distribución")
         if self.shortcut_panel and self.shortcut_panel.dirty:
             pending.append("atajos")
+        if self.layout_name() != self.saved_name:
+            pending.append("nombre")
         return (not pending or shortcut_editor.message(
             self, "¿Descartar los cambios sin guardar de " + " y ".join(pending) + "?",
             True, "Descartar"))
@@ -1079,7 +1152,8 @@ class UokLayoutEditor(Gtk.Window):
                                                   positions=self.positions, functions=self.function_key_row,
                                                   keypad=self.show_keypad, original_symbols=self.base_symbols,
                                                   original_keymap=self.base_keymap, hardware=self.hardware_keys,
-                                                  captured=self.captured_special, geometry=physical_keys.row_geometry(self.geometry, self.positions))
+                                                  captured=self.captured_special, geometry=physical_keys.row_geometry(self.geometry, self.positions),
+                                                  show_save=self.mode == "edit", on_change=self.update_save_button)
             self.shortcut_panel = panel
             self.shortcut_slot.pack_start(panel, True, True, 0)
         except (ValueError, user_xkb.PublicationError, KeyError) as exc:
@@ -1089,7 +1163,13 @@ class UokLayoutEditor(Gtk.Window):
     def on_save(self, _button):
         panel = self.shortcut_panel
         name = self.layout_name()
-        content = self.build_xkb(name)
+        if self.mode == "edit":
+            return self.save_existing(name)
+        try:
+            content = self.build_xkb(name)
+        except (ValueError, OSError) as exc:
+            self.message("No se pudo preparar la distribución", str(exc), Gtk.MessageType.ERROR)
+            return
         temp_dir = Path(tempfile.mkdtemp(prefix="uok-visual-"))
         xkb_file = temp_dir / "symbols"
         xkb_file.write_text(content, encoding="utf-8")
@@ -1116,6 +1196,35 @@ class UokLayoutEditor(Gtk.Window):
                          or "Error desconocido", Gtk.MessageType.ERROR)
             return
         created = result.stdout.strip()
+        self.finish_save(created, result.stderr.strip() or created)
+
+    def save_existing(self, name):
+        panel = self.shortcut_panel
+        if not panel or not panel.profile or self.mode != "edit":
+            return
+        profile = panel.profile
+        try:
+            changed = self.changes != self.saved_changes
+            symbols = self.build_xkb(name).encode("utf-8") if changed else None
+            from uok_backends import system_sources
+            with tempfile.TemporaryDirectory(prefix="uok-edit-check-") as directory:
+                candidate = Path(directory) / "symbols"
+                candidate.write_bytes(symbols if symbols is not None else self.base_source_bytes)
+                profile_store.validate_new_configuration(name, candidate, profile_store.load_profiles(),
+                    system_sources.current_sources(), panel.data, exclude_id=profile["id"])
+            configured = shortcut_editor.b.save(profile, panel.data, profile_store.PROFILES,
+                name=name, symbols=symbols, expected_symbols=self.base_source_bytes,
+                symbols_dirs=(profile_store.USER_XKB, profile_store.XKB_DIR))
+        except (ValueError, KeyError, OSError, subprocess.TimeoutExpired, user_xkb.PublicationError) as exc:
+            self.message("No se pudo guardar la configuración", str(exc), Gtk.MessageType.ERROR)
+            return
+        self.finish_save(profile["id"], "Configuración actualizada. Selecciónala para aplicar los cambios."
+                         if configured else "Configuración actualizada.")
+
+    def finish_save(self, created, detail):
+        panel = self.shortcut_panel
+        self.mode_preference = "edit"
+        self.saved_name = self.layout_name()
         # Clear the saved working state before selecting the new profile.
         self.saved_changes = {code: list(values) for code, values in self.changes.items()}
         if panel:
@@ -1124,7 +1233,7 @@ class UokLayoutEditor(Gtk.Window):
         self.sources_search.set_text("")
         self.rebuild_sources_list()
         self.select_source(created)
-        self.message("Configuración guardada", result.stderr.strip() or created)
+        self.message("Configuración guardada", detail)
 
 
 def show_layout_preview(profile_id=None, source=None):

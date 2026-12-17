@@ -51,6 +51,45 @@ class ProfileShortcutTests(unittest.TestCase):
         self.assertEqual(list(self.profiles.iterdir()), [self.file])
         self.assertFalse(self.root_xkb.exists())
 
+    def test_edit_symbols_and_shortcuts_keeps_same_id(self):
+        from uok_backends import layout_preview
+        # The local source is owned by its profile, not an arbitrary import path.
+        dest = self.root / "dvorak"
+        self.symbols.rename(dest)
+        self.profile["xkb_file"] = str(dest)
+        self.file.write_text(json.dumps({k:v for k,v in self.profile.items() if k != "_profile_file"}))
+        replacement = layout_preview.edit_symbols_source(ORIGINAL,
+            ['override key <AC06> { [ b, B ] };']).encode()
+        sid = user_xkb.publish(self.profile)
+        with patch.object(system, "strict_gnome_sources", return_value=[]):
+            service.save(self.profile, CONFIG, self.profiles, name="Dvorak edited",
+                         symbols=replacement, expected_symbols=ORIGINAL.encode(), symbols_dirs=(self.root,))
+        updated = json.loads(self.file.read_text())
+        self.assertEqual(updated["id"], "dvorak")
+        self.assertEqual(updated["name"], "Dvorak edited")
+        self.assertEqual(updated["shortcuts"], CONFIG)
+        self.assertEqual(dest.read_bytes(), replacement)
+        self.assertEqual(user_xkb.published_source_id(updated), sid)
+        self.assertEqual(len(list(self.profiles.iterdir())), 1)
+        self.assertEqual(len(list((self.root_xkb / "symbols").iterdir())), 1)
+
+    def test_edit_failure_rolls_back_both_local_files(self):
+        dest = self.root / "dvorak"
+        self.symbols.rename(dest)
+        self.profile["xkb_file"] = str(dest)
+        self.file.write_text(json.dumps({k:v for k,v in self.profile.items() if k != "_profile_file"}))
+        old = self.file.read_bytes()
+        sid = user_xkb.publish(self.profile)
+        changed = ORIGINAL.replace("us(dvorak)", "es").encode()
+        with patch.object(system, "strict_gnome_sources", return_value=[]), \
+             patch.object(user_xkb, "validate_live", side_effect=user_xkb.PublicationError("fail")):
+            with self.assertRaises(user_xkb.PublicationError):
+                service.save(self.profile, CONFIG, self.profiles, name="Renamed", symbols=changed,
+                             expected_symbols=ORIGINAL.encode(), symbols_dirs=(self.root,))
+        self.assertEqual(self.file.read_bytes(), old)
+        self.assertEqual(dest.read_text(), ORIGINAL)
+        self.assertEqual((self.root_xkb / "symbols" / sid).read_text(), ORIGINAL)
+
     def test_invalid_configuration_leaves_profile_unchanged(self):
         invalid = service.bind(CONFIG, "Alt+H", "Ctrl+X")
         with self.assertRaises(user_xkb.PublicationError):

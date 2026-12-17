@@ -24,6 +24,19 @@ class LayoutPreviewTests(unittest.TestCase):
             self.assertEqual(path.read_text(), text)
             self.assertIn("ntilde", layout_preview.compile_layout("es"))
 
+    @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp unavailable")
+    def test_edit_source_preserves_original_includes_without_self_reference(self):
+        old = 'default xkb_symbols "basic" { include "es" // }\n key <AC01> { [ a,A ] }; };'
+        changed = layout_preview.edit_symbols_source(old, ['override key <AC01> { [ b,B ] };'])
+        self.assertIn('include "es"', changed)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "edited"
+            path.write_text(changed)
+            compiled = layout_preview.compile_layout("uok_preview", original=path)
+            self.assertEqual(layout_preview.parse_symbols(compiled)["AC01"][:2], ["b", "B"])
+        with self.assertRaisesRegex(ValueError, "sola sección"):
+            layout_preview.edit_symbols_source(old + old, [])
+
     def test_symbols_ignore_other_groups_and_actions_and_keep_extra_levels(self):
         text = """
         key <FK01> { type="CTRL+ALT", symbols[Group1]=[F1,F1,F1,F1,XF86Switch_VT_1],

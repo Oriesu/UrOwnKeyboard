@@ -58,7 +58,7 @@ def keymap_identity(text):
     return "\n".join(line.strip() for line in text.splitlines() if line.strip())
 
 
-def validate_new_configuration(name, xkb_file, profiles, native_sources, shortcut_data):
+def validate_new_configuration(name, xkb_file, profiles, native_sources, shortcut_data, *, exclude_id=None):
     """Require a unique name AND a new map/shortcut combination.
 
     Only configured system sources and saved UOK profiles count, not the
@@ -78,6 +78,7 @@ def validate_new_configuration(name, xkb_file, profiles, native_sources, shortcu
     labels = {(item[0], item[1]): item[2] for item in native_sources if len(item) > 2}
     native, _ = profile_inventory.grouped_sources(
         [(item[0], item[1]) for item in native_sources if len(item) >= 2], profiles)
+    profiles = [profile for profile in profiles if profile.get("id") != exclude_id]
     for profile in profiles:
         if identity in {_name_identity(profile.get("name")), _name_identity(profile.get("id"))}:
             raise ValueError("Ya existe un perfil UOK con ese nombre. Elige otro nombre.")
