@@ -4,7 +4,7 @@ import unicodedata
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, GLib, Gdk, Gio
-from . import ime_shortcuts
+from . import ime_shortcuts, ime_probe
 from . import ime, ime_packages as packages, composition as c, composition_native as native
 
 
@@ -184,15 +184,18 @@ def show(parent=None):
     box.pack_start(status, False, False, 0)
     test_controls = Gtk.Box(spacing=8)
     test_controls.pack_start(Gtk.Label(label="Comprobación de escritura", xalign=0), True, True, 0)
+    direct_available = ime.gtk_ibus_module_available()
     direct_ibus = Gtk.CheckButton(label="IBus directo")
-    direct_ibus.set_active(ime.gtk_ibus_module_available())
-    direct_ibus.set_tooltip_text("Usar el módulo GTK de IBus solo en este campo de prueba; no cambia el resto de aplicaciones")
+    direct_ibus.set_active(direct_available)
+    direct_ibus.set_sensitive(False)
+    direct_ibus.set_tooltip_text("Usar el módulo GTK de IBus solo en este campo de prueba; no cambia el resto de aplicaciones"
+                                 if direct_available else "El módulo GTK de IBus no está instalado; se usa el método del escritorio.")
     test_controls.pack_end(direct_ibus, False, False, 0)
     modes_button = Gtk.Button(label="Modo de escritura…")
     test_controls.pack_end(modes_button, False, False, 0)
     box.pack_start(test_controls, False, False, 0)
-    test = Gtk.Entry(placeholder_text="Escribe aquí para probar el método activo…")
-    box.pack_start(test, False, False, 0)
+    test = ime_probe.TypingProbe(Gtk, direct_available)
+    box.pack_start(test.widget, False, False, 0)
     inventory = []
     current = None
     real_engine = None
@@ -204,10 +207,8 @@ def show(parent=None):
 
     def update_test_context(*_):
         active = bool(current and current[0] == "ibus" and real_engine == current[1])
-        direct_ibus.set_sensitive(active)
-        wanted = "ibus" if active and direct_ibus.get_active() else None
-        if test.get_property("im-module") != wanted:
-            test.set_property("im-module", wanted)
+        direct_ibus.set_sensitive(active and direct_available)
+        test.select(active and direct_ibus.get_active())
 
     direct_ibus.connect("toggled", update_test_context)
 

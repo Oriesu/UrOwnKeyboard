@@ -83,8 +83,11 @@ Anthy: si está en Latin, se selecciona Hiragana únicamente si el motor
 anuncia esa propiedad y se verifica su estado; otros modos japoneses
 seleccionados se conservan. Si no se confirma el modo, se indica
 explícitamente. El campo de prueba puede usar el módulo GTK3 IBus directo
-(solo en ese campo; por defecto cuando se detecta ibus-gtk3). El texto ya
-introducido no se transforma al activar el motor.
+(solo en ese campo; por defecto cuando se detecta ibus-gtk3 y se confirma
+la activación). Para evitar un fallo nativo de GTK3/Wayland, los modos normal
+y directo tienen campos distintos, con un mismo búfer de texto y módulos
+fijos desde su creación. No se cambia el módulo de un campo activo.
+El texto ya introducido no se transforma al activar el motor.
 «Atajo…» asigna opcionalmente una combinación nativa de GNOME a cada motor,
 sin asignación por defecto y sin interceptar el teclado. Se rechazan conflictos
 con otros atajos nativos de GNOME (incluidos los de otros IME) y con las salidas
