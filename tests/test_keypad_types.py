@@ -67,3 +67,11 @@ class KeypadTypeTests(unittest.TestCase):
         for group in range(1, 5):
             self.assertIn(f"! layout[{group}] = types\n  uok_example = +uok_example(basic)".encode(), rules)
         self.assertNotIn(b"layout[2]", shared_rules(["uok_example"], primary_only=True))
+
+
+    def test_group_type_spelling(self):
+        source = 'default xkb_symbols "basic" { replace key <KP6> { type[Group1] = "UOK_KEYPAD_PRESERVE_V1", [ KP_Right, 8, 3, 1 ] }; };'
+        compiled = 'key <KP6> { type[group2] = "UOK_KEYPAD_PRESERVE_V1", symbols[Group2] = [ KP_Right, 8, 3, 1 ] };'
+        keypad_types.verify_compiled(source, compiled, group=1)
+        with self.assertRaises(ValueError):
+            keypad_types.verify_compiled(source, compiled, group=0)

@@ -82,7 +82,7 @@ def verify_compiled(source, resolved, *, group=0):
     actual = {}
     for code, body in re.findall(r'\bkey\s+<([^>]+)>\s*\{(.*?)\};', text, re.S):
         matches = dict((int(index) if index else 0, name) for index, name in re.findall(
-            r'\btype(?:\s*\[\s*Group([1-9][0-9]*)\s*\])?\s*=\s*"([^"]+)"', body))
+            r'\btype(?:\s*\[\s*[Gg]roup([1-9][0-9]*)\s*\])?\s*=\s*"([^"]+)"', body))
         actual[code] = matches.get(group + 1, matches.get(0))
     if not expected or any(actual.get(code) != kind for code, kind in expected.items()):
         mismatches = ", ".join(f"<{code}>: {actual.get(code) or 'sin tipo explícito'} (esperado {kind})"
