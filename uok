@@ -130,8 +130,16 @@ def activate_system_source(source):
     source_type = source["source_type"]
     source_id = source["source_id"]
     label = source["name"]
+    if source_type == "ibus":
+        from uok_backends import ime
+        try:
+            ime.activate(source_id)
+        except ime.IMEError as exc:
+            raise SystemExit(str(exc))
+        print(f"Active input method: {source_id}")
+        return
     if source_type != "xkb":
-        raise SystemExit(f"UOK CLI sólo puede activar fuentes XKB del sistema por ahora: {source_type}:{source_id}")
+        raise SystemExit(f"Fuente no compatible: {source_type}:{source_id}")
     if is_gnome_wayland():
         result = activate_gnome_source_id(source_id)
         if not result.ok:
@@ -546,6 +554,27 @@ def cmd_restart_indicator(_args):
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise SystemExit(str(exc))
 
+def cmd_ime(args):
+    from uok_backends import ime
+    try:
+        if args.operation == "list":
+            rows, warning = ime.inventory()
+            for engine, installed, configured in rows:
+                print(f"{engine.id} — {engine.label} ({engine.language or 'idioma desconocido'})"
+                      f" [{'añadido' if configured else 'disponible' if installed else 'no confirmado'}]")
+            if warning:
+                print(warning, file=sys.stderr)
+            if not rows:
+                print("No se detectaron motores de composición. Instala un motor IBus para tu idioma.")
+        elif args.operation == "editor":
+            cmd_editor(argparse.Namespace(ime=True))
+        else:
+            result = getattr(ime, args.operation)(args.engine)
+            print(result.message)
+    except ime.IMEError as exc:
+        raise SystemExit(str(exc))
+
+
 def cmd_editor(_args):
     import os
     import subprocess
@@ -560,7 +589,7 @@ def cmd_editor(_args):
     env = os.environ.copy()
     if not env.get("DISPLAY") and not env.get("WAYLAND_DISPLAY"):
         raise SystemExit("No hay sesión gráfica disponible para abrir el editor.")
-    subprocess.Popen([sys.executable, str(editor)],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=env,
+    subprocess.Popen([sys.executable, str(editor), *(["--ime"] if getattr(_args, "ime", False) else [])],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=env,
         start_new_session=True)
     print("Editor visual abierto.")
 
@@ -834,6 +863,13 @@ Command-specific help:
     p.set_defaults(func=cmd_restore)
     p = sub.add_parser("editor",help="Open the visual keyboard layout editor")
     p.set_defaults(func=cmd_editor)
+    p = sub.add_parser("ime", help="Discover and manage native composition input methods")
+    operations = p.add_subparsers(dest="operation", required=True)
+    for operation in ("list", "add", "activate", "remove", "editor"):
+        command = operations.add_parser(operation)
+        if operation in ("add", "activate", "remove"):
+            command.add_argument("engine", help="Exact IBus engine ID (from uok ime list)")
+        command.set_defaults(func=cmd_ime)
     p = sub.add_parser("doctor", help="Diagnose XKB, GNOME, and IBus state")
     scope = p.add_mutually_exclusive_group()
     scope.add_argument("--system-only",action="store_true",help="Only check global XKB registry/keymap health")

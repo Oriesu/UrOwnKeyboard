@@ -72,3 +72,7 @@ Genera un archivo `release/UrOwnKeyboard-dev.tar.gz` con los scripts, los backen
 - Verificar las versiones declaradas de GNOME Shell y documentar resultados reales por distribución.
 - Validar la convivencia con indicadores nativos.
 - Validar en distintas sesiones GNOME Wayland la activación inmediatamente después de registrar una fuente.
+
+## Métodos de entrada nativos
+
+El catálogo IBus y las fuentes nativas se representan por tipo e identificador, no por un archivo de símbolos XKB. El módulo `ime.py` consulta motores instalados sin arrancar servicios. En GNOME Wayland, el puente v7 comprueba la presencia exacta de cada fuente, confirma la activación y permite revertir cambios de registro si el estado sigue siendo verificable. La composición permanece en IBus; Fcitx5 y un modelo propio de reglas de composición son extensiones pendientes.

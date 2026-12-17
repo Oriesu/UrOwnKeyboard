@@ -300,7 +300,7 @@ def active_base_include():
         profile_type = profile.get("type")
         if profile_type == "imported-profile" and profile.get("id"):
             return profile["id"]
-        if profile_type == "gnome-source":
+        if profile_type == "gnome-source" and profile.get("source_type") == "xkb":
             include = source_id_to_include(profile.get("source_id", ""))
             if include:
                 return include
@@ -333,7 +333,7 @@ def current_symbols_text():
     # 2. Fuente GNOME seleccionada desde el menú de UrOwnKeyboard.
     # Esto es más fiable que XkbGetState en GNOME, porque el grupo XKB puede seguir
     # apareciendo como 0 aunque el teclado real haya cambiado.
-    if profile and profile.get("type") == "gnome-source":
+    if profile and profile.get("type") == "gnome-source" and profile.get("source_type") == "xkb":
         include = source_id_to_include(profile.get("source_id", ""))
         text = xkb_dump_from_include(include)
         if text:
@@ -557,6 +557,9 @@ class UokLayoutEditor(Gtk.Window):
         self.new_mode_btn.set_active(True)
         self.edit_mode_btn.set_sensitive(False)
         right.pack_start(mode_bar, False, False, 0)
+        ime_btn = Gtk.Button(label="Métodos de entrada…")
+        ime_btn.connect("clicked", self.open_ime)
+        mode_bar.pack_end(ime_btn, False, False, 8)
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         header.set_margin_top(8)
         header.set_margin_bottom(8)
@@ -786,6 +789,10 @@ class UokLayoutEditor(Gtk.Window):
         finally:
             if silent:
                 self.sources_list.handler_unblock(self.select_handler)
+
+    def open_ime(self, _button):
+        from uok_backends import ime_editor
+        ime_editor.show(self)
 
     def update_save_button(self):
         if not hasattr(self, "save_btn"):
@@ -1344,7 +1351,10 @@ def main():
     Gtk.main()
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] in ("--view-profile", "--view-source"):
+    if len(sys.argv) == 2 and sys.argv[1] == "--ime":
+        from uok_backends import ime_editor
+        ime_editor.show()
+    elif len(sys.argv) == 3 and sys.argv[1] in ("--view-profile", "--view-source"):
         try:
             show_layout_preview(profile_id=sys.argv[2] if sys.argv[1] == "--view-profile" else None,
                                 source=sys.argv[2] if sys.argv[1] == "--view-source" else None)

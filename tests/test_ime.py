@@ -1,0 +1,108 @@
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from uok_backends import ime, gnome_wayland as bridge
+from uok_backends.result import ActivationResult
+
+CATALOG = """language: Chinese
+  libpinyin - Intelligent Pinyin
+  rime - Rime
+language: Japanese
+  mozc-jp - Mozc
+language: Spanish
+  xkb:es::spa - Spanish
+"""
+
+
+class IMETests(unittest.TestCase):
+    def setUp(self):
+        self.target = ("ibus", "libpinyin")
+        self.before = [("xkb", "es"), ("ibus", "mozc-jp")]
+        self.sources = self.before.copy()
+        self.current = self.sources[0]
+        self.addCleanup(patch.stopall)
+        self.session = patch.object(ime, "is_gnome_wayland", return_value=True).start()
+        patch.object(ime.system, "strict_gnome_sources", side_effect=lambda: self.sources.copy()).start()
+        patch.object(bridge, "current_source", side_effect=lambda: self.current).start()
+        self.has = patch.object(bridge, "has_input_source",
+                                side_effect=lambda *target: target in self.sources).start()
+        self.write = patch.object(ime.profile_removal, "_write_sources", side_effect=self.set_sources).start()
+        self.installed = patch.object(ime, "installed_engines", return_value=ime.parse_engines(CATALOG)).start()
+
+    def set_sources(self, before, after):
+        self.assertEqual(self.sources, before)
+        self.sources = after.copy()
+
+    def test_inventory_excludes_xkb_and_keeps_configured_missing_engine(self):
+        self.sources.append(("ibus", "missing"))
+        rows, warning = ime.inventory()
+        self.assertEqual(warning, "")
+        by_id = {engine.id: (installed, configured) for engine, installed, configured in rows}
+        self.assertEqual(by_id, {"libpinyin": (True, False), "rime": (True, False),
+                                 "mozc-jp": (True, True), "missing": (False, True)})
+
+    def test_add_preserves_sources_and_selection(self):
+        with patch.object(bridge, "activate_source") as activate:
+            self.assertTrue(ime.add("libpinyin").ok)
+        self.assertEqual(self.sources, self.before + [self.target])
+        activate.assert_not_called()
+
+    def test_unknown_engine_and_xkb_refused(self):
+        for sid in ("not-installed", "xkb:es::spa", "x;bad"):
+            with self.assertRaises(ime.IMEError):
+                ime.add(sid)
+        self.write.assert_not_called()
+
+    def test_unsupported_desktop_read_only(self):
+        self.session.return_value = False
+        with self.assertRaises(ime.IMEError):
+            ime.add("libpinyin")
+        self.write.assert_not_called()
+
+    def test_old_bridge_refuses_registration(self):
+        self.has.side_effect = None
+        self.has.return_value = None
+        with self.assertRaises(ime.IMEError):
+            ime.add("libpinyin")
+        self.write.assert_not_called()
+
+    def test_failed_registration_restores_exact_list(self):
+        self.has.side_effect = None
+        self.has.return_value = False
+        with patch.object(ime.time, "sleep"):
+            with self.assertRaises(ime.IMEError):
+                ime.add("libpinyin")
+        self.assertEqual(self.sources, self.before)
+        self.assertEqual(self.write.call_count, 2)
+
+    def test_remove_active_requires_switch_first(self):
+        self.current = self.sources[1]
+        with self.assertRaises(ime.IMEError):
+            ime.remove("mozc-jp")
+        self.write.assert_not_called()
+
+    def test_remove_only_explicit_native_source(self):
+        self.assertTrue(ime.remove("mozc-jp").ok)
+        self.assertEqual(self.sources, [("xkb", "es")])
+
+    def test_activation_exact_type_and_id(self):
+        with patch.object(bridge, "activate_source", return_value=ActivationResult.ok_result()) as activate:
+            self.assertTrue(ime.activate("mozc-jp").ok)
+            activate.assert_called_once_with("ibus", "mozc-jp")
+        self.write.assert_not_called()
+
+    def test_unavailable_catalog_does_not_hide_added_engines(self):
+        self.installed.side_effect = ime.IMEError("offline")
+        rows, warning = ime.inventory()
+        self.assertEqual(warning, "offline")
+        self.assertEqual([(e.id, installed, configured) for e, installed, configured in rows],
+                         [("mozc-jp", False, True)])
+
+class BridgeIMETests(unittest.TestCase):
+    def test_native_source_query_uses_type_and_id(self):
+        with patch.object(bridge, "_call", return_value=subprocess.CompletedProcess([], 0, "(false,)", "")) as call:
+            self.assertIs(bridge.has_input_source("ibus", "mozc-jp"), False)
+            call.assert_called_once_with("HasInputSource", "ibus", "mozc-jp")
+        with patch.object(bridge, "_call", return_value=subprocess.CompletedProcess([], 1, "", "UnknownMethod")):
+            self.assertIsNone(bridge.has_input_source("ibus", "mozc-jp"))

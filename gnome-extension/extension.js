@@ -14,6 +14,7 @@ const IFACE = '<node><interface name="org.urownkeyboard.InputSources">' +
     '<method name="ReloadShortcuts"><arg type="b" direction="out"/></method>' +
     '<method name="RefreshSource"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>' +
     '<method name="SourceAvailable"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>' +
+    '<method name="HasInputSource"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="b" direction="out"/></method>' +
     '<method name="ShortcutToken"><arg type="s" direction="in"/>' +
     '<arg type="s" direction="out"/></method></interface></node>';
 
@@ -59,9 +60,13 @@ export default class UokInputSourceBridge extends Extension {
     }
 
     SourceAvailable(id) {
+        return this.HasInputSource('xkb', id);
+    }
+
+    HasInputSource(kind, id) {
         const sources = Keyboard.getInputSourceManager();
         return Object.values(sources?.inputSources ?? {}).some(
-            source => source?.type === 'xkb' && source.id === id);
+            source => source?.type === kind && source.id === id);
     }
 
     RefreshSource(id) {

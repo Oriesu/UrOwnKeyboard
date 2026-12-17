@@ -110,6 +110,11 @@ def refresh_source(sid):
     return _shortcut_call("RefreshSource", sid) == (True,)
 
 
+def has_input_source(kind, sid):
+    value = _shortcut_call("HasInputSource", kind, sid)
+    return value[0] if isinstance(value, tuple) and len(value) == 1 and isinstance(value[0], bool) else None
+
+
 def source_available(sid):
     return _shortcut_call("SourceAvailable", sid) == (True,)
 

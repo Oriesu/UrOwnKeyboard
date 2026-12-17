@@ -82,6 +82,18 @@ El editor se abre con `uok editor` o desde **New configuration → Open visual e
 
 En **GNOME Wayland**, «Añadir configuración» publica el perfil en el catálogo XKB del usuario. En GNOME Shell 50, el puente refresca el catálogo y registra la nueva fuente sin seleccionarla. Elegirla en el indicador la activa. Si GNOME no confirma el registro, el perfil publicado se conserva y se informa del problema.
 
+## Métodos de entrada (IME)
+
+Para chino, japonés, coreano y otros sistemas de composición, UOK puede
+consultar los motores IBus instalados y, en GNOME Wayland con el puente v7,
+añadirlos, seleccionarlos y retirarlos del selector nativo. Abre
+«Métodos de entrada…» en el editor o indicador, o usa `uok ime list`.
+El propio motor gestiona la composición y sus candidatos; UOK no captura
+pulsaciones ni instala motores automáticamente. Los perfiles XKB y los IME
+son fuentes distintas. La escritura efectiva en aplicaciones, Fcitx5 y
+los métodos de composición propios de UOK siguen pendientes de validación
+o implementación.
+
 ## Documentación
 
 - [CLI: comandos, opciones y ejemplos](docs/CLI.md)

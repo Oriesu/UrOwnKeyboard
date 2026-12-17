@@ -211,7 +211,9 @@ def mostrar_distribucion_actual(_):
         editor = Path(_APP.__file__).resolve().with_name("uok-layout-editor.py") if _APP else Path(__file__).resolve().parent.parent / "uok-layout-editor.py"
         if not editor.is_file():
             raise ValueError("Visual editor not installed")
-        if profile and profile.get("type") == "imported-profile" and profile.get("id"):
+        if profile and profile.get("source_type") == "ibus":
+            args = ["--ime"]
+        elif profile and profile.get("type") == "imported-profile" and profile.get("id"):
             args = ["--view-profile", profile["id"]]
         else:
             from uok_backends.source_utils import source_id_to_include
@@ -266,6 +268,8 @@ def full_configuration_text():
         matches = [p for i, p in enumerate(profiles)
                    if source and source[0] == "xkb" and publications[i][0] == source[1]]
         active = matches[0] if len(matches) == 1 else None
+        if source and source[0] == "ibus":
+            info.append("Active input method (IBus): " + source[1] + " — native composition, not an XKB profile.")
         info.append("setxkbmap omitted: XWayland does not describe the native Wayland layout.")
     else:
         saved = get_current_profile()

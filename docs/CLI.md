@@ -12,7 +12,7 @@ La utilidad instalada es `uok` (también puedes ejecutar `python3 ./uok` desde e
 | --- | --- |
 | `uok list` | Lista las fuentes de sistema detectadas y los perfiles propios; marca el perfil registrado como actual. |
 | `uok import --name N --xkb R [--shortcuts JSON]` | Copia un archivo XKB a `~/.xkb/symbols/`, valida su compilación, guarda y publica el perfil, opcionalmente importa atajos UOK. |
-| `uok activate ID` | Activa el perfil indicado o una fuente de sistema XKB detectada. Admite ID/nombre; para fuentes del sistema también puede admitir índice o etiqueta. |
+| `uok activate ID` | Activa el perfil indicado o una fuente de sistema detectada (XKB o IBus en GNOME Wayland). Admite ID/nombre; para fuentes del sistema también puede admitir índice o etiqueta. |
 | `uok create-shortcut-probe ID` | Crea una copia experimental con cuatro atajos Control; no activa ni publica. |
 | `uok publish ID` | Republica o recupera un perfil local existente; no es necesario al crearlo. |
 | `uok unpublish ID` | Retira una publicación propia conservando el perfil local. |
@@ -26,6 +26,31 @@ La utilidad instalada es `uok` (también puedes ejecutar `python3 ./uok` desde e
 | `uok doctor [--system-only | --hardware] [--no-fail]` | Diagnostica el registro XKB, compilación, sesión, GNOME e IBus. |
 
 
+
+## Métodos de entrada (IME)
+
+Los métodos de composición permiten introducir caracteres que no caben
+en una distribución física, mediante un motor existente como Pinyin,
+Rime, Mozc o Hangul. UOK no crea un XKB para esos motores ni cambia sus
+diccionarios; los selecciona a través de GNOME. Requiere un IBus activo
+y el motor instalado previamente, además del puente GNOME v7 para
+añadir y retirar fuentes. En otros escritorios solo se consulta el catálogo.
+
+```bash
+uok ime list
+uok ime add ID_DEL_MOTOR
+uok ime activate ID_DEL_MOTOR
+uok current
+uok ime editor
+```
+
+Usa el identificador exacto que devuelve la lista, pues depende del motor
+instalado. Añadir no activa automáticamente. Para retirar un motor, selecciona
+antes otra fuente y ejecuta `uok ime remove ID_DEL_MOTOR`. El comando quita
+solo la fuente nativa, sin desinstalar el motor ni borrar su configuración.
+También aparece en `uok list` y se puede seleccionar con
+`uok activate ibus:ID_DEL_MOTOR`. El gestor gráfico se abre igualmente
+desde el editor o indicador y contiene un campo de prueba de composición.
 
 ## Crear y activar un perfil
 

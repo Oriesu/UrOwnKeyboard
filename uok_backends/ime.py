@@ -1,0 +1,164 @@
+"""Native input methods: inventory and explicit GNOME Wayland source operations.
+
+An IME is not an XKB symbols file. Never start daemons, install packages,
+intercept keys, write system registries or synthesize input here.
+"""
+from dataclasses import dataclass
+import os
+import re
+import subprocess
+import time
+
+from . import gnome_wayland as bridge, system_xkb_install as system, profile_removal
+from .session import is_gnome_wayland
+from .result import ActivationResult
+from .user_xkb import PublicationError
+
+
+class IMEError(ValueError):
+    pass
+
+
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:+@-]{0,255}")
+
+
+def valid_engine(engine):
+    return isinstance(engine, str) and bool(_ID.fullmatch(engine)) and not engine.startswith("xkb:")
+
+
+@dataclass(frozen=True)
+class Engine:
+    id: str
+    label: str
+    language: str
+
+
+def parse_engines(text):
+    """Parse IBus's standard CLI inventory, excluding ordinary XKB engines."""
+    language = ""
+    engines = {}
+    for line in text.splitlines():
+        if line.startswith("language:"):
+            language = line.partition(":")[2].strip()
+            continue
+        if not line.startswith((" ", "\t")):
+            continue
+        engine, sep, label = line.strip().partition(" - ")
+        if sep and valid_engine(engine):
+            engines[engine] = Engine(engine, label.strip() or engine, language)
+    return sorted(engines.values(), key=lambda e: (e.language.casefold(), e.label.casefold(), e.id))
+
+
+def installed_engines():
+    try:
+        result = subprocess.run(["ibus", "list-engine"], text=True, capture_output=True,
+                                timeout=5, env={**os.environ, "LC_ALL": "C"})
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise IMEError("No se pudo consultar IBus; comprueba que esté instalado y activo.") from exc
+    if result.returncode:
+        raise IMEError("IBus no confirmó el catálogo de motores: " + result.stderr.strip())
+    return parse_engines(result.stdout)
+
+
+def configured_engines():
+    if not is_gnome_wayland():
+        return []
+    sources = system.strict_gnome_sources()
+    if sources is None:
+        raise IMEError("No se pudo verificar la lista de fuentes GNOME.")
+    return [sid for kind, sid in sources if kind == "ibus" and valid_engine(sid)]
+
+
+def inventory():
+    """Include configured engines even if the native inventory is unavailable."""
+    configured = configured_engines()
+    try:
+        engines = installed_engines()
+        warning = ""
+    except IMEError as exc:
+        engines, warning = [], str(exc)
+    known = {e.id for e in engines}
+    rows = [(e, True, e.id in configured) for e in engines]
+    rows.extend((Engine(sid, sid, ""), False, True) for sid in configured if sid not in known)
+    return rows, warning
+
+
+def _ready(engine):
+    if not valid_engine(engine):
+        raise IMEError("Identificador de motor IBus no válido.")
+    if not is_gnome_wayland():
+        raise IMEError("La gestión nativa de IME está habilitada por ahora solo en GNOME Wayland.")
+    before = system.strict_gnome_sources()
+    current = bridge.current_source()
+    if before is None or current not in before:
+        raise IMEError("No se pudo verificar la fuente activa de GNOME; no se realizaron cambios.")
+    return before, current
+
+
+def _confirm(target, present):
+    for attempt in range(15):
+        if bridge.has_input_source(*target) is present:
+            return True
+        if attempt < 14:
+            time.sleep(.15)
+    return False
+
+
+def activate(engine):
+    before, _ = _ready(engine)
+    target = ("ibus", engine)
+    if target not in before:
+        raise IMEError("Primero añade el motor a las fuentes GNOME.")
+    result = bridge.activate_source(*target)
+    if not result.ok:
+        raise IMEError(result.message + (": " + result.details if result.details else ""))
+    return result
+
+
+def _change(engine, adding):
+    before, current = _ready(engine)
+    target = ("ibus", engine)
+    if adding:
+        if target in before:
+            if bridge.has_input_source(*target) is not True:
+                raise IMEError("El motor está configurado, pero GNOME no confirma que esté disponible.")
+            return ActivationResult.ok_result("El motor ya está añadido.")
+        if engine not in {e.id for e in installed_engines()}:
+            raise IMEError("El motor no está instalado o IBus no lo anuncia.")
+        after = before + [target]
+    else:
+        if target not in before:
+            raise IMEError("El motor no está añadido a GNOME.")
+        if current == target:
+            raise IMEError("Selecciona otra fuente antes de quitar el motor activo.")
+        after = [item for item in before if item != target]
+        if not after:
+            raise IMEError("No se puede quitar la última fuente.")
+    if bridge.has_input_source(*target) is None:
+        raise IMEError("El puente GNOME no ofrece comprobación de IME. Actualiza UOK y reinicia el indicador.")
+    try:
+        profile_removal._write_sources(before, after)
+        if not _confirm(target, adding):
+            raise IMEError("GNOME no confirmó el cambio de fuente.")
+        observed = bridge.current_source()
+        if system.strict_gnome_sources() != after or observed != current:
+            raise IMEError("Las fuentes o la selección cambiaron durante la operación.")
+    except (IMEError, PublicationError, OSError) as exc:
+        # Revert only our exact change if no concurrent selection depends on it.
+        if system.strict_gnome_sources() == after and bridge.current_source() == current:
+            try:
+                profile_removal._write_sources(after, before)
+            except (PublicationError, OSError) as rollback:
+                raise IMEError(f"{exc}; no se pudo restaurar la lista: {rollback}") from exc
+        elif system.strict_gnome_sources() != before:
+            raise IMEError(f"{exc}; no se revirtió la lista porque cambió la selección o el estado no es verificable.") from exc
+        raise IMEError(str(exc)) from exc
+    return ActivationResult.ok_result("Motor añadido." if adding else "Motor retirado de las fuentes; sigue instalado.")
+
+
+def add(engine):
+    return _change(engine, True)
+
+
+def remove(engine):
+    return _change(engine, False)

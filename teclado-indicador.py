@@ -6,6 +6,7 @@ import json
 import re
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 import gi
 gi.require_version("Gtk", "3.0")
@@ -134,6 +135,9 @@ def activar_gnome_source(index, source_type, source_id):
             show_error("UrOwnKeyboard - GNOME", result.message + "\n" + result.details)
             return
         notify("Keyboard", label + " activated")
+        return
+    if source_type == "ibus":
+        show_error("UrOwnKeyboard", "La activación de métodos IBus se admite por ahora en GNOME Wayland.")
         return
     aplicar_gnome_source_sync(index)
     if source_type == "xkb" and not aplicar_xkb_source_sync(source_type, source_id):
@@ -276,6 +280,11 @@ def crear_menu():
     submenu_new_config.append(item_settings)
     item_new_config.set_submenu(submenu_new_config)
     menu.append(item_new_config)
+    item_ime = Gtk.MenuItem(label="Métodos de entrada…")
+    item_ime.connect("activate", lambda _: subprocess.Popen(
+        [sys.executable, str(Path(__file__).resolve().with_name("uok-layout-editor.py")), "--ime"],
+        start_new_session=True))
+    menu.append(item_ime)
     uok_reload_separator = Gtk.SeparatorMenuItem()
     menu.append(uok_reload_separator)
     item_refresh = Gtk.MenuItem(label="Reload list")
