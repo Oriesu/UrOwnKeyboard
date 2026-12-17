@@ -8,6 +8,8 @@ import os
 import re
 import subprocess
 import time
+import json
+from pathlib import Path
 
 from . import gnome_wayland as bridge, system_xkb_install as system, profile_removal
 from .session import is_gnome_wayland
@@ -104,15 +106,64 @@ def _confirm(target, present):
     return False
 
 
+def _normal_state_path():
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "teclado-indicador/ime-normal-source.json"
+
+
+def _remember_normal(source):
+    from . import user_xkb
+    path = _normal_state_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.parent.resolve() != path.parent:
+            raise OSError("directorio redirigido")
+        user_xkb.atomic_write(path, json.dumps(source).encode())
+    except (OSError, PublicationError) as exc:
+        raise IMEError("No se pudo guardar la distribución normal: " + str(exc)) from exc
+
+
+def _last_normal(sources):
+    try:
+        from . import user_xkb
+        data = user_xkb.read_file(_normal_state_path())
+        value = tuple(json.loads(data)) if data else None
+        if value in sources and value[0] == "xkb":
+            return value
+    except (OSError, ValueError, TypeError, PublicationError):
+        pass
+    return next((source for source in sources if source[0] == "xkb"), None)
+
+
 def activate(engine):
-    before, _ = _ready(engine)
+    before, current = _ready(engine)
     target = ("ibus", engine)
+    if current[0] == "xkb":
+        _remember_normal(current)
     if target not in before:
-        raise IMEError("Primero añade el motor a las fuentes GNOME.")
+        add(engine)
     result = bridge.activate_source(*target)
     if not result.ok:
         raise IMEError(result.message + (": " + result.details if result.details else ""))
     return result
+
+
+def deactivate():
+    """Return to the last verified XKB source, without removing engines."""
+    if not is_gnome_wayland():
+        raise IMEError("La desactivación nativa requiere GNOME Wayland.")
+    sources = system.strict_gnome_sources()
+    current = bridge.current_source()
+    if sources is None or current not in sources:
+        raise IMEError("No se pudo verificar la fuente activa.")
+    if current[0] == "xkb":
+        return ActivationResult.ok_result("Escritura normal ya activa.")
+    target = _last_normal(sources)
+    if not target:
+        raise IMEError("Añade una distribución XKB antes de desactivar el método de entrada.")
+    result = bridge.activate_source(*target)
+    if not result.ok:
+        raise IMEError(result.message + (": " + result.details if result.details else ""))
+    return ActivationResult.ok_result("Escritura normal: " + target[1])
 
 
 def _change(engine, adding):

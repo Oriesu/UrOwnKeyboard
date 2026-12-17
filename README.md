@@ -87,7 +87,10 @@ En **GNOME Wayland**, «Añadir configuración» publica el perfil en el catálo
 Para chino, japonés, coreano y otros sistemas de composición, UOK puede
 consultar los motores IBus instalados y, en GNOME Wayland con el puente v7,
 añadirlos, seleccionarlos y retirarlos del selector nativo. Abre
-«Métodos de entrada…» en el editor o indicador, o usa `uok ime list`.
+«Métodos de entrada…» en el editor o indicador, o usa `uok ime catalog`.
+El catálogo combina motores anunciados por IBus y paquetes de los repositorios
+APT configurados. Instalar y desinstalar requieren una decisión explícita y
+autorización del sistema; desactivar restaura la distribución XKB anterior.
 El propio motor gestiona la composición y sus candidatos; UOK no captura
 pulsaciones ni instala motores automáticamente. Los perfiles XKB y los IME
 son fuentes distintas. La escritura efectiva en aplicaciones, Fcitx5 y

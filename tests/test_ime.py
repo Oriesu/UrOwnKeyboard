@@ -29,6 +29,7 @@ class IMETests(unittest.TestCase):
                                 side_effect=lambda *target: target in self.sources).start()
         self.write = patch.object(ime.profile_removal, "_write_sources", side_effect=self.set_sources).start()
         self.installed = patch.object(ime, "installed_engines", return_value=ime.parse_engines(CATALOG)).start()
+        self.remember = patch.object(ime, "_remember_normal").start()
 
     def set_sources(self, before, after):
         self.assertEqual(self.sources, before)
@@ -91,6 +92,27 @@ class IMETests(unittest.TestCase):
             self.assertTrue(ime.activate("mozc-jp").ok)
             activate.assert_called_once_with("ibus", "mozc-jp")
         self.write.assert_not_called()
+
+    def test_activate_automatically_adds_and_remembers_normal(self):
+        with patch.object(bridge, "activate_source", return_value=ActivationResult.ok_result()) as activate:
+            self.assertTrue(ime.activate("libpinyin").ok)
+        self.remember.assert_called_once_with(("xkb", "es"))
+        self.assertIn(self.target, self.sources)
+        activate.assert_called_once_with(*self.target)
+
+    def test_deactivate_restores_previous_xkb_without_removing_sources(self):
+        self.current = self.sources[1]
+        self.sources.append(("xkb", "de"))
+        with patch.object(ime, "_last_normal", return_value=("xkb", "de")), \
+             patch.object(bridge, "activate_source", return_value=ActivationResult.ok_result()) as activate:
+            self.assertTrue(ime.deactivate().ok)
+        activate.assert_called_once_with("xkb", "de")
+        self.write.assert_not_called()
+
+    def test_deactivate_when_normal_does_not_change_anything(self):
+        with patch.object(bridge, "activate_source") as activate:
+            self.assertTrue(ime.deactivate().ok)
+        activate.assert_not_called()
 
     def test_unavailable_catalog_does_not_hide_added_engines(self):
         self.installed.side_effect = ime.IMEError("offline")

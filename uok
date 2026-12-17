@@ -566,8 +566,22 @@ def cmd_ime(args):
                 print(warning, file=sys.stderr)
             if not rows:
                 print("No se detectaron motores de composición. Instala un motor IBus para tu idioma.")
+        elif args.operation == "catalog":
+            from uok_backends import ime_packages
+            rows, warning, current = ime_packages.catalog()
+            for row in rows:
+                state = "activo" if row.active else "instalado" if row.installed else "disponible" if row.available else "no confirmado"
+                print(f"{row.engine or row.package} — {row.label} ({row.language}) [{state}]"
+                      + (f" paquete: {row.package}" if row.package else ""))
+            if warning:
+                print(warning, file=sys.stderr)
         elif args.operation == "editor":
             cmd_editor(argparse.Namespace(ime=True))
+        elif args.operation == "deactivate":
+            print(ime.deactivate().message)
+        elif args.operation in ("install", "uninstall"):
+            from uok_backends import ime_packages
+            print(getattr(ime_packages, args.operation)(args.engine).message)
         else:
             result = getattr(ime, args.operation)(args.engine)
             print(result.message)
@@ -865,10 +879,10 @@ Command-specific help:
     p.set_defaults(func=cmd_editor)
     p = sub.add_parser("ime", help="Discover and manage native composition input methods")
     operations = p.add_subparsers(dest="operation", required=True)
-    for operation in ("list", "add", "activate", "remove", "editor"):
+    for operation in ("list", "catalog", "add", "activate", "deactivate", "remove", "install", "uninstall", "editor"):
         command = operations.add_parser(operation)
-        if operation in ("add", "activate", "remove"):
-            command.add_argument("engine", help="Exact IBus engine ID (from uok ime list)")
+        if operation in ("add", "activate", "remove", "install", "uninstall"):
+            command.add_argument("engine", help="Exact IBus engine ID or package name (from uok ime catalog)")
         command.set_defaults(func=cmd_ime)
     p = sub.add_parser("doctor", help="Diagnose XKB, GNOME, and IBus state")
     scope = p.add_mutually_exclusive_group()

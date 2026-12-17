@@ -130,6 +130,15 @@ def aplicar_xkb_source_sync(source_type, source_id):
 def activar_gnome_source(index, source_type, source_id):
     label = source_label(source_type, source_id)
     if is_gnome_wayland():
+        if source_type == "ibus":
+            from uok_backends import ime
+            try:
+                ime.activate(source_id)
+            except ime.IMEError as exc:
+                show_error("UrOwnKeyboard - GNOME", str(exc))
+                return
+            notify("Keyboard", label + " activated")
+            return
         result = gnome_wayland.activate_source(source_type, source_id)
         if not result.ok:
             show_error("UrOwnKeyboard - GNOME", result.message + "\n" + result.details)

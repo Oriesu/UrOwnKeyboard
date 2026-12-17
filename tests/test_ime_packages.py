@@ -1,0 +1,79 @@
+import subprocess
+import unittest
+from unittest.mock import patch
+from uok_backends import ime, ime_packages as pk
+
+
+class PackageTests(unittest.TestCase):
+    def setUp(self):
+        self.available = pk.Package("ibus-mozc", "Mozc", "Japanese", False, True)
+        self.installed = pk.Package("ibus-mozc", "Mozc", "Japanese", True, True)
+        self.pinyin = pk.Package("ibus-libpinyin", "Pinyin", "Chinese", True, True)
+
+    def test_catalog_search_filters_non_engines_and_verifies_installed(self):
+        search = subprocess.CompletedProcess([], 0, "ibus-mozc - Mozc\nibus-table-cangjie3 - Cangjie3\nibus-table - framework\nibus-mozc-dbgsym - debug\n", "")
+        dpkg = subprocess.CompletedProcess([], 0, "ibus-mozc:amd64\tinstalled\nibus-table-cangjie3\tconfig-files\n", "")
+        with patch.object(pk, "_run", side_effect=[search, dpkg]):
+            items = pk.package_inventory()
+        self.assertEqual(set(items), {"ibus-mozc", "ibus-table-cangjie3"})
+        self.assertTrue(items["ibus-mozc"].installed)
+        self.assertFalse(items["ibus-table-cangjie3"].installed)
+
+    def test_catalog_merges_live_engines_without_inventing_uninstalled_ids(self):
+        engines = [(ime.Engine("libpinyin", "Pinyin", "Chinese"), True, True)]
+        with patch.object(ime, "inventory", return_value=(engines, "")), \
+             patch.object(pk, "package_inventory", return_value={"ibus-mozc": self.available, "ibus-libpinyin": self.pinyin}), \
+             patch.object(pk, "providers", return_value={"libpinyin": "ibus-libpinyin"}), \
+             patch.object(ime, "is_gnome_wayland", return_value=True), \
+             patch.object(ime.bridge, "current_source", return_value=("ibus", "libpinyin")):
+            rows, warning, current = pk.catalog()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(sum(r.active for r in rows), 1)
+        self.assertEqual(next(r for r in rows if r.package == "ibus-mozc").engine, "")
+
+    def test_install_only_uses_verified_repository_package(self):
+        with patch.object(pk, "package_inventory", side_effect=[{"ibus-mozc": self.available}, {"ibus-mozc": self.installed}]), \
+             patch.object(pk, "package_actions_available", return_value=True), \
+             patch.object(pk, "_privileged") as action:
+            self.assertTrue(pk.install("ibus-mozc").ok)
+        action.assert_called_once_with(["/usr/bin/apt-get", "--yes", "--no-remove", "--no-install-recommends", "install", "ibus-mozc"])
+
+    def test_install_refuses_unknown_package(self):
+        with patch.object(pk, "package_inventory", return_value={}), \
+             patch.object(pk, "package_actions_available", return_value=True), patch.object(pk, "_privileged") as action:
+            with self.assertRaises(ime.IMEError):
+                pk.install("gnome-shell")
+        action.assert_not_called()
+
+    def test_remove_blocks_dependency_removals(self):
+        sources = [("xkb", "es"), ("ibus", "mozc-jp")]
+        simulation = subprocess.CompletedProcess([], 0, "Remv ibus-mozc [1]\nRemv gnome-shell [1]\n", "")
+        with patch.object(pk, "package_inventory", return_value={"ibus-mozc": self.installed}), \
+             patch.object(pk, "package_actions_available", return_value=True), \
+             patch.object(ime, "is_gnome_wayland", return_value=True), \
+             patch.object(ime.system, "strict_gnome_sources", return_value=sources), \
+             patch.object(ime.bridge, "current_source", return_value=sources[0]), \
+             patch.object(ime, "installed_engines", return_value=[ime.Engine("mozc-jp", "Mozc", "Japanese")]), \
+             patch.object(pk, "providers", return_value={"mozc-jp": "ibus-mozc"}), \
+             patch.object(pk, "_run", return_value=simulation), patch.object(pk, "_privileged") as action, \
+             patch.object(ime.profile_removal, "_write_sources") as write:
+            with self.assertRaises(ime.IMEError):
+                pk.uninstall("ibus-mozc")
+        action.assert_not_called()
+        write.assert_not_called()
+
+    def test_uninstall_detaches_only_matching_sources(self):
+        sources = [("xkb", "es"), ("ibus", "mozc-jp"), ("ibus", "libpinyin")]
+        simulation = subprocess.CompletedProcess([], 0, "Remv ibus-mozc [1]\n", "")
+        with patch.object(pk, "package_inventory", side_effect=[{"ibus-mozc": self.installed, "ibus-libpinyin": self.pinyin}, {"ibus-mozc": self.available}]), \
+             patch.object(pk, "package_actions_available", return_value=True), \
+             patch.object(ime, "is_gnome_wayland", return_value=True), \
+             patch.object(ime.system, "strict_gnome_sources", side_effect=[sources, [sources[0], sources[2]]]), \
+             patch.object(ime.bridge, "current_source", return_value=sources[0]), \
+             patch.object(ime, "installed_engines", return_value=[]), \
+             patch.object(pk, "providers", return_value={"mozc-jp": "ibus-mozc", "libpinyin": "ibus-libpinyin"}), \
+             patch.object(pk, "_run", return_value=simulation), patch.object(pk, "_privileged") as action, \
+             patch.object(ime.profile_removal, "_write_sources") as write, patch.object(ime, "_confirm", return_value=True):
+            self.assertTrue(pk.uninstall("ibus-mozc").ok)
+        write.assert_called_once_with(sources, [sources[0], sources[2]])
+        action.assert_called_once_with(["/usr/bin/dpkg", "--remove", "ibus-mozc"])

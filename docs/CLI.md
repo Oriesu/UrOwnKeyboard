@@ -38,19 +38,30 @@ añadir y retirar fuentes. En otros escritorios solo se consulta el catálogo.
 
 ```bash
 uok ime list
-uok ime add ID_DEL_MOTOR
+uok ime catalog
+uok ime install NOMBRE_DEL_PAQUETE
 uok ime activate ID_DEL_MOTOR
+uok ime deactivate
 uok current
 uok ime editor
 ```
 
 Usa el identificador exacto que devuelve la lista, pues depende del motor
-instalado. Añadir no activa automáticamente. Para retirar un motor, selecciona
-antes otra fuente y ejecuta `uok ime remove ID_DEL_MOTOR`. El comando quita
-solo la fuente nativa, sin desinstalar el motor ni borrar su configuración.
-También aparece en `uok list` y se puede seleccionar con
-`uok activate ibus:ID_DEL_MOTOR`. El gestor gráfico se abre igualmente
-desde el editor o indicador y contiene un campo de prueba de composición.
+instalado. Activar añade automáticamente la fuente si falta; desactivar
+restaura la última distribución XKB conocida (o una XKB ya configurada).
+La lista de fuentes GNOME puede conservar varias fuentes IME, aunque solo
+una se selecciona a la vez. `uok ime add ID_DEL_MOTOR` permite añadir sin
+activar; `uok ime remove ID_DEL_MOTOR` quita solo una fuente nativa inactiva.
+`uok ime uninstall NOMBRE_DEL_PAQUETE` retira un paquete y sus fuentes
+identificadas, previa comprobación de dependencias y con escritura normal
+activa. No purga configuraciones ni ejecuta autoremove. Si no puede verificar
+qué paquete proporciona una fuente o la retirada afectaría a otros paquetes,
+se bloquea. Instalar utiliza APT y requiere pkexec; los repositorios se consultan
+sin actualizar sus índices automáticamente. Un paquete puede contener varios
+motores, que aparecen individualmente tras su instalación y detección por IBus.
+Si IBus no recarga su catálogo, vuelve a entrar en la sesión.
+También se puede seleccionar con `uok activate ibus:ID_DEL_MOTOR`. El gestor
+gráfico se abre desde el editor o indicador y contiene un campo de prueba.
 
 ## Crear y activar un perfil
 
