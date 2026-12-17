@@ -292,7 +292,8 @@ def crear_menu():
     submenu_new_config.append(item_settings)
     item_new_config.set_submenu(submenu_new_config)
     menu.append(item_new_config)
-    item_ime = Gtk.MenuItem(label="Métodos de entrada…")
+    item_ime = Gtk.MenuItem(label="Métodos de entrada")
+    item_ime._uok_ime_manager = True
     item_ime.connect("activate", lambda _: subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve().with_name("uok-layout-editor.py")), "--ime"],
         start_new_session=True))
@@ -303,6 +304,7 @@ def crear_menu():
         active = bool(current and current[0] == "ibus")
         last = current[1] if active else ime.last_engine()
         toggle = Gtk.CheckMenuItem(label="IME · " + (last or "Sin seleccionar"))
+        toggle._uok_ime_toggle = True
         toggle.set_active(active)
         toggle.set_sensitive(bool(current and last))
         def toggle_ime(_item):
@@ -365,11 +367,15 @@ def _uok_autorefresh_menu_tick():
         pass
     return True
 
+_uok_panel_service = None
+
 def refrescar_menu_indicador():
     global uok_main_menu
     try:
         uok_main_menu = crear_menu()
         indicator.set_menu(uok_main_menu)
+        if _uok_panel_service is not None:
+            _uok_panel_service.update(uok_main_menu)
         return True
     except Exception as exc:
         try:
@@ -465,6 +471,19 @@ if os.environ.get("UOK_INDICATOR_RESTART") != "1":
     sincronizar_estado_al_arrancar()
 uok_main_menu = crear_menu()
 indicator.set_menu(uok_main_menu)
+if is_gnome_wayland():
+    try:
+        from uok_backends.panel_menu import MenuService
+        def _uok_panel_presented(presented):
+            indicator.set_status(AppIndicator3.IndicatorStatus.PASSIVE if presented
+                                 else AppIndicator3.IndicatorStatus.ACTIVE)
+        _uok_panel_service = MenuService(_uok_panel_presented)
+        _uok_panel_service.update(uok_main_menu)
+    except Exception as exc:
+        if _uok_panel_service is not None:
+            _uok_panel_service.close()
+        _uok_panel_service = None
+        print(f"UOK native panel unavailable: {exc}")
 try:
     _uok_last_menu_signature = _uok_menu_state_signature()
     GLib.timeout_add_seconds(2, _uok_autorefresh_menu_tick)
@@ -506,4 +525,8 @@ try:
         indicator.set_status(AppIndicator3.IndicatorStatus.PASSIVE)
 except Exception:
     pass
-Gtk.main()
+try:
+    Gtk.main()
+finally:
+    if _uok_panel_service is not None:
+        _uok_panel_service.close()

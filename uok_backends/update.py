@@ -110,7 +110,7 @@ def deploy(root, home):
                 desired[EXT / UUID / path.name] = path.read_bytes()
         meta = json.loads(desired[EXT / UUID / "metadata.json"])
         if meta["uuid"] != UUID or not all(EXT / UUID / name in desired
-                                            for name in ("extension.js", "shortcuts.js")):
+                                            for name in ("extension.js", "shortcuts.js", "panel.js")):
             raise ValueError("Puente de GNOME incompleto")
     changes = dict(desired)
     for name, checksum in previous.items():

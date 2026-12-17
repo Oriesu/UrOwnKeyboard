@@ -1,7 +1,7 @@
 {
   "uuid": "input-source-bridge@urownkeyboard",
   "name": "UrOwnKeyboard Input Source Bridge",
-  "description": "Optional bridge for GNOME Wayland input source switching. Does not modify native indicators.",
+  "description": "Optional bridge for GNOME Wayland input source switching and UOK’s own panel menu. Does not modify native indicators.",
   "shell-version": [
     "45",
     "46",
@@ -10,5 +10,5 @@
     "49",
     "50"
   ],
-  "version": 8
+  "version": 9
 }

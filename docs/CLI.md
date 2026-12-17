@@ -81,14 +81,17 @@ propiedades de selección publicadas por el motor (por ejemplo Hiragana).
 «Atajo…» asigna opcionalmente una combinación nativa de GNOME a cada motor,
 sin asignación por defecto y sin interceptar el teclado. No sustituye las
 combinaciones internas que controla cada motor. El indicador permite alternar
-el último método y volver a la distribución normal.
+el último método y volver a la distribución normal. En GNOME Shell 50 con
+el puente v9, el texto «Métodos de entrada» abre el gestor y el interruptor
+nativo situado a su derecha alterna el método sin abrirlo. Si el panel
+nativo no está disponible, se conserva AppIndicator con la casilla de alternancia.
 
 ```bash
 uok ime toggle anthy
 uok ime toggle
 ```
 
-La integración de mapa y modos requiere el puente v8 y una nueva sesión de
+La integración de mapa y modos requiere el puente v8 o posterior y una nueva sesión de
 GNOME si el puente anterior sigue cargado. La verificación en sesión real
 sigue pendiente.
 

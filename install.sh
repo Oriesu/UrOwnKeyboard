@@ -35,7 +35,7 @@ if command -v gnome-shell >/dev/null 2>&1; then
     EXT_DIR="$HOME/.local/share/gnome-shell/extensions/$EXT_UUID"
     mkdir -p "$EXT_DIR"
     cp gnome-extension/metadata.json "$EXT_DIR/metadata.json"
-    cp gnome-extension/extension.js gnome-extension/shortcuts.js "$EXT_DIR/"
+    cp gnome-extension/extension.js gnome-extension/shortcuts.js gnome-extension/panel.js "$EXT_DIR/"
     echo "Optional GNOME input source bridge installed; not enabled by UOK."
 else
     echo "GNOME Shell not detected. Skipping the GNOME-specific extension."

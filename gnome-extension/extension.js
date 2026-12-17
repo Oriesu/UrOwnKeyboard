@@ -7,6 +7,7 @@ import GnomeDesktop from 'gi://GnomeDesktop';
 import * as KeyboardManager from 'resource:///org/gnome/shell/misc/keyboardManager.js';
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import { ShortcutRuntime } from './shortcuts.js';
+import { NativePanel } from './panel.js';
 
 const IFACE = '<node><interface name="org.urownkeyboard.InputSources">' +
     '<method name="GetCurrent"><arg type="s" direction="out"/><arg type="s" direction="out"/></method>' +
@@ -50,9 +51,21 @@ export default class UokInputSourceBridge extends Extension {
         });
         this._object = Gio.DBusExportedObject.wrapJSObject(IFACE, this);
         this._object.export(Gio.DBus.session, '/org/urownkeyboard/InputSources');
+        if (Config.PACKAGE_VERSION.split('.')[0] === '50') {
+            try {
+                this._panel = new NativePanel();
+                this._panel.enable();
+            } catch (error) {
+                this._panel?.disable();
+                this._panel = null;
+                logError(error, 'UOK native panel unavailable');
+            }
+        }
     }
 
     disable() {
+        this._panel?.disable();
+        this._panel = null;
         const sources = Keyboard.getInputSourceManager();
         if (this._imeSourcesChanged)
             sources.disconnect(this._imeSourcesChanged);
