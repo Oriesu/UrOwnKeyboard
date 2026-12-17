@@ -1,9 +1,8 @@
 # Referencia de comandos (CLI)
 
-> **Backend XKB de usuario experimental:** `uok publish ID` valida y publica un perfil bajo `$XDG_CONFIG_HOME/xkb` (por defecto `~/.config/xkb`). La selección se realiza manualmente en los ajustes nativos de GNOME si aparece. `uok unpublish ID` exige retirar antes la fuente de GNOME. No hay activación automática ni escrituras XKB globales. Se rechazan registros XML preexistentes que no sean exclusivamente de UOK. [Protocolo de pruebas](USER_XKB.md).
-
-> **Rama de desarrollo no invasiva:** UOK no escribe en el árbol XKB de sistema. En GNOME Wayland, los perfiles nuevos se guardan localmente; su publicación de usuario es experimental y la activación automática está pendiente de validación. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado. Esta rama no certifica compatibilidad Wayland.
-
+> **Backend XKB de usuario:** la importación y la creación visual guardan y publican automáticamente bajo `$XDG_CONFIG_HOME/xkb` (por defecto `~/.config/xkb`). La publicación valida el mapa antes y después de instalarlo; no cambia el teclado activo. En GNOME Wayland, seleccionar el perfil desde el indicador o ejecutar `uok activate ID` registra su fuente propia cuando sea necesario. `uok publish ID` se conserva para recuperar perfiles antiguos o republicar explícitamente. No hay escrituras XKB globales y se rechazan registros XML ajenos a UOK. [Protocolo de pruebas](USER_XKB.md).
+>
+> **Rama de desarrollo no invasiva:** la activación nativa fuera de GNOME Wayland sigue pendiente de validación. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado.
 
 La utilidad instalada es `uok` (también puedes ejecutar `python3 ./uok` desde el repositorio). Usa `uok --help` o `uok <comando> -h` para consultar la sintaxis exacta de tu versión.
 
@@ -12,11 +11,11 @@ La utilidad instalada es `uok` (también puedes ejecutar `python3 ./uok` desde e
 | Comando | Efecto |
 | --- | --- |
 | `uok list` | Lista las fuentes de sistema detectadas y los perfiles propios; marca el perfil registrado como actual. |
-| `uok import --name N --xkb R [--shortcuts JSON]` | Copia un archivo XKB a `~/.xkb/symbols/`, valida su compilación, guarda el perfil y opcionalmente importa atajos UOK. |
+| `uok import --name N --xkb R [--shortcuts JSON]` | Copia un archivo XKB a `~/.xkb/symbols/`, valida su compilación, guarda y publica el perfil, opcionalmente importa atajos UOK. |
 | `uok activate ID` | Activa el perfil indicado o una fuente de sistema XKB detectada. Admite ID/nombre; para fuentes del sistema también puede admitir índice o etiqueta. |
 | `uok create-shortcut-probe ID` | Crea una copia experimental con cuatro atajos Control; no activa ni publica. |
-| `uok publish ID` | Valida y publica el perfil en el catálogo XKB de usuario. Experimental. |
-| `uok unpublish ID` | Retira una publicación propia tras quitar la fuente de GNOME. |
+| `uok publish ID` | Republica o recupera un perfil local existente; no es necesario al crearlo. |
+| `uok unpublish ID` | Retira una publicación propia conservando el perfil local. |
 | `uok delete ID` | Elimina un perfil local cuando no requiere limpiar recursos globales ni referencias GNOME. Si existen, bloquea el borrado y conserva el perfil. |
 | `uok current` | Muestra el JSON del perfil o fuente registrados como activos por UOK. |
 | `uok report` | Muestra el informe completo de perfiles, publicación y atajos. |
@@ -60,15 +59,15 @@ Solo se pueden activar fuentes **XKB** desde la CLI; las fuentes IBus no XKB pue
 
 ## GNOME Wayland
 
-Al importar un perfil personalizado en GNOME Wayland, UOK conserva los datos locales y valida mediante xkbcli, sin necesitar una pantalla X11. La publicación es explícita.
+La importación valida y publica mediante xkbcli, sin necesitar una pantalla X11.
 
 ```bash
+uok import --name "Mi teclado" --xkb ./mi_teclado.xkb
 uok list
-uok publish mi_teclado
-xkbcli list
+uok activate mi_teclado
 ```
 
-Selecciona la fuente desde los ajustes nativos si aparece. Si no aparece, prueba a cerrar sesión y volver a entrar. No se garantiza aún la selección ni la persistencia. Para retirarla, quítala de los ajustes y ejecuta `uok unpublish mi_teclado` antes de `uok delete mi_teclado`.
+En la interfaz gráfica basta con «Añadir configuración» (o importar desde el indicador) y seleccionar el nuevo perfil desde el menú. Si la publicación falla, se cancela la creación y se conserva la configuración anterior; si el estado de una publicación incompleta no se puede descartar, se conserva el perfil local para recuperarlo. Se requiere un puente GNOME operativo para registrar y seleccionar automáticamente la fuente en GNOME Wayland. El comando `uok publish` queda disponible para perfiles antiguos y recuperación explícita, no como paso obligatorio.
 
 ## Diagnóstico de registros sin perfil
 

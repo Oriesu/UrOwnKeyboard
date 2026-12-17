@@ -1,4 +1,4 @@
-"""Opt-in user XKB publication. Never writes package-managed XKB files."""
+"""User XKB publication. Never writes package-managed XKB files."""
 import fcntl
 import hashlib
 import os
@@ -475,8 +475,10 @@ def _validate_live_keypad(profile, sid, data):
         raise PublicationError(f"No se pudo validar el teclado numérico publicado: {exc}") from exc
 
 
-def publish(profile):
+def publish(profile, *, new=False):
     if is_shortcut_probe(profile):
+        if new:
+            raise PublicationError("Reserved experimental profile ID")
         return _publish_probe(profile)
     sid = source_id(profile)
     root = user_root()
@@ -499,6 +501,8 @@ def publish(profile):
         target = root / "symbols" / sid
         entries, previous_xml = read_registry(registry)
         previous = _check_owned(entries, sid, target)
+        if new and (previous is not None or sid in entries):
+            raise PublicationError("Existing publication for this ID; nothing overwritten")
         if types or len(entries.get(sid, ())) == 3:
             return _publish_shared(root, profile, entries, previous_xml, data, previous, label, types)
         entries[sid] = (label, digest(data))

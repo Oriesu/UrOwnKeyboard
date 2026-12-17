@@ -27,13 +27,41 @@ class ShortcutPanelTests(unittest.TestCase):
             args = SimpleNamespace(name="Copia", xkb=str(source), keyd=None,
                                    shortcuts=str(config), print_id=True)
             fn = cli["cmd_import"]
-            with patch.dict(fn.__globals__, {"find_duplicate": lambda *_: None,
-                     "unique_layout_id": lambda _: "copia", "validate_xkb": lambda _: (True, "")}), \
-                 patch.object(cli["user_xkb"], "publication_data"):
+            with patch.dict(fn.__globals__, {"find_duplicate": lambda *_: None}), \
+                 patch.object(cli["user_xkb"], "user_root", return_value=home / "xkb"), \
+                 patch.object(cli["user_xkb"], "validate"), \
+                 patch.object(cli["user_xkb"], "validate_live"), \
+                 patch.object(cli["user_xkb"].manual_shortcuts, "verify_map"):
                 fn(args)
+                saved = json.loads((cli["PROFILES"] / "copia.json").read_text())
+                self.assertEqual(cli["user_xkb"].published_source_id(saved), "uok_copia")
             saved = json.loads((cli["PROFILES"] / "copia.json").read_text())
             self.assertEqual(b.load(saved), data)
             self.assertEqual(source.read_bytes(), Path(saved["xkb_file"]).read_bytes())
+
+    def test_visual_creation_refreshes_and_selects_published_profile_without_shortcuts(self):
+        import subprocess
+        import sys
+        module = ast.parse((ROOT / "uok-layout-editor.py").read_text())
+        fn = next(node for cls in module.body if isinstance(cls, ast.ClassDef)
+                  for node in cls.body if getattr(node, "name", "") == "on_save")
+        run = Mock(return_value=subprocess.CompletedProcess([], 0, "copia\n", "Publicada: uok_copia\n"))
+        ns = {"Path": Path, "sys": sys, "tempfile": tempfile, "__file__": str(ROOT / "uok-layout-editor.py"),
+              "subprocess": SimpleNamespace(run=run, PIPE=subprocess.PIPE), "json": json,
+              "CURRENT_PROFILE": ROOT / "current.json", "CONFIG": ROOT,
+              "load_xkb_sources": Mock(return_value=["new"])}
+        exec(compile(ast.Module(body=[fn], type_ignores=[]), "<editor>", "exec"), ns)
+        obj = SimpleNamespace(shortcut_panel=None, changes={"AC01": ["z"]},
+            warn_if_no_changes=Mock(return_value=True), layout_name=Mock(return_value="Copia"),
+            build_xkb=Mock(return_value="symbols"), sources_search=Mock(),
+            rebuild_sources_list=Mock(), select_source=Mock(), message=Mock())
+        ns["on_save"](obj, None)
+        self.assertIn("--print-id", run.call_args.args[0])
+        self.assertNotIn("--shortcuts", run.call_args.args[0])
+        obj.select_source.assert_called_once_with("copia")
+        self.assertEqual(obj.source_items, ["new"])
+        self.assertEqual(obj.saved_changes, obj.changes)
+        self.assertIn("Publicada", obj.message.call_args.args[1])
 
     def test_conflict_confirmation_and_cancel(self):
         # Exercise the actual callback without requiring GTK or a display.

@@ -1094,55 +1094,34 @@ class UokLayoutEditor(Gtk.Window):
             cmd = [sys.executable, str(local_uok), "import", "--name", name, "--xkb", str(xkb_file)]
         else:
             cmd = ["uok", "import", "--name", name, "--xkb", str(xkb_file)]
+        cmd.append("--print-id")
         if panel and (panel.dirty or panel.data["rules"] or panel.data["reference"] != "original"):
             options = temp_dir / "shortcuts.json"
             options.write_text(json.dumps(panel.data), encoding="utf-8")
-            cmd.extend(["--shortcuts", str(options), "--print-id"])
+            cmd.extend(["--shortcuts", str(options)])
         try:
-            result = subprocess.run(cmd,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            result = subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except OSError as exc:
+            self.message("No se pudo importar", str(exc), Gtk.MessageType.ERROR)
+            return
         finally:
             import shutil
             shutil.rmtree(temp_dir)
-        if result.returncode == 0:
-            # The imported symbol changes have already been saved. Do not
-            # prompt to discard them when selecting the newly created profile.
-            self.saved_changes = {code: list(values) for code, values in self.changes.items()}
-        if result.returncode == 0 and "--print-id" in cmd:
-            created = result.stdout.strip()
-            panel.original = shortcut_editor.b.decode(panel.data)
-            self.source_items = load_xkb_sources(CURRENT_PROFILE, CONFIG / "profiles")
-            self.sources_search.set_text("")
-            self.rebuild_sources_list()
-            self.select_source(created)
-            self.message("Distribución guardada con sus atajos", created)
-            return
-        raw_lines = []
-        for part in (result.stdout, result.stderr):
-            if part:
-                raw_lines.extend(line.strip() for line in part.splitlines() if line.strip())
-        wayland_notice = any(
-            "GNOME Wayland" in line or "logging out" in line or "cerrar sesión" in line
-            for line in raw_lines
-        )
-        # Avoid showing the same Wayland warning twice: uok import may print it,
-        # and the editor also needs to present it as a localized dialog.
-        filtered_lines = [
-            line for line in raw_lines
-            if not ("GNOME Wayland" in line and ("logging out" in line or "cerrar sesión" in line))
-        ]
-        combined = "\n".join(filtered_lines)
         if result.returncode != 0:
-            self.message("No se pudo importar", combined or "Error desconocido", Gtk.MessageType.ERROR)
+            self.message("No se pudo importar", (result.stderr or result.stdout).strip()
+                         or "Error desconocido", Gtk.MessageType.ERROR)
             return
-        if wayland_notice:
-            base = combined or "Configuración importada correctamente."
-            self.message(
-                "Layout importado - GNOME Wayland",
-                base + "\n\nSi es la primera vez que usas esta distribución en GNOME Wayland, cierra sesión y vuelve a entrar antes de probarla.",
-                Gtk.MessageType.WARNING,
-            )
-        else:
-            self.message("Layout importado", combined or "Configuración importada correctamente.")
+        created = result.stdout.strip()
+        # Clear the saved working state before selecting the new profile.
+        self.saved_changes = {code: list(values) for code, values in self.changes.items()}
+        if panel:
+            panel.original = shortcut_editor.b.decode(panel.data)
+        self.source_items = load_xkb_sources(CURRENT_PROFILE, CONFIG / "profiles")
+        self.sources_search.set_text("")
+        self.rebuild_sources_list()
+        self.select_source(created)
+        self.message("Configuración guardada", result.stderr.strip() or created)
+
 
 def show_layout_preview(profile_id=None, source=None):
     if profile_id:

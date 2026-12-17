@@ -1,6 +1,6 @@
 # UrOwnKeyboard (UOK)
 
-> **Backend XKB de usuario experimental:** `uok publish ID` valida y publica un perfil bajo `$XDG_CONFIG_HOME/xkb` (por defecto `~/.config/xkb`). La selección se realiza manualmente en los ajustes nativos de GNOME si aparece. `uok unpublish ID` retira automáticamente la fuente propia verificada en GNOME Wayland y conserva el perfil local. No hay activación automática ni escrituras XKB globales. Se rechazan registros XML preexistentes que no sean exclusivamente de UOK. [Protocolo de pruebas](docs/USER_XKB.md).
+> **Backend XKB de usuario:** importar o crear una configuración publica automáticamente el perfil bajo `$XDG_CONFIG_HOME/xkb` (por defecto `~/.config/xkb`), sin activar ni modificar la fuente actual. En GNOME Wayland, seleccionar el perfil desde UOK registra la fuente propia y la activa mediante el puente nativo. `uok publish ID` queda como comando de recuperación o republicación de perfiles existentes. No hay escrituras XKB globales; se rechazan registros XML ajenos. [Protocolo de pruebas](docs/USER_XKB.md).
 
 > **Rama de desarrollo no invasiva:** UOK no escribe en el árbol XKB de sistema. En GNOME Wayland, los perfiles nuevos se guardan localmente; su publicación de usuario es experimental y la activación automática está pendiente de validación. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado. Esta rama no certifica compatibilidad Wayland.
 

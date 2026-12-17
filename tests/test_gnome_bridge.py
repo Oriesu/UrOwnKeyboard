@@ -55,6 +55,27 @@ class GnomeBridgeTests(unittest.TestCase):
             self.assertEqual(result.message, "uok_layers_probe")
             activate.assert_called_once_with("xkb", "uok_layers_probe")
 
+    def test_plain_profile_registers_only_on_explicit_activation(self):
+        profile = {"id": "test"}
+        before = [("xkb", "es"), ("ibus", "example")]
+        after = before + [("xkb", "uok_test")]
+        with patch("uok_backends.user_xkb.published_source_id", return_value="uok_test"), \
+             patch.object(xkb, "strict_gnome_sources", side_effect=[before, after]), \
+             patch("uok_backends.profile_removal._write_sources") as write, \
+             patch.object(bridge, "current_source", return_value=before[0]), \
+             patch.object(bridge, "activate_source", return_value=ActivationResult.ok_result()) as activate:
+            self.assertTrue(xkb.activate_profile_gnome_wayland(profile).ok)
+        write.assert_called_once_with(before, after)
+        activate.assert_called_once_with("xkb", "uok_test")
+
+    def test_plain_profile_no_registration_when_bridge_unavailable(self):
+        with patch("uok_backends.user_xkb.published_source_id", return_value="uok_test"), \
+             patch.object(xkb, "strict_gnome_sources", return_value=[("xkb", "es")]), \
+             patch.object(bridge, "current_source", return_value=None), \
+             patch("uok_backends.profile_removal._write_sources") as write:
+            self.assertFalse(xkb.activate_profile_gnome_wayland({"id": "test"}).ok)
+        write.assert_not_called()
+
     def test_no_gnome_activation_at_indicator_startup(self):
         tree = ast.parse((ROOT / "teclado-indicador.py").read_text())
         fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "sincronizar_estado_al_arrancar")

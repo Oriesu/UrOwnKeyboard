@@ -1,7 +1,7 @@
 import json
 import shlex
-import shutil
 import subprocess
+import sys
 from pathlib import Path
 from uok_backends.profile_store import load_profiles as profile_store_load_profiles, delete_file_if_safe
 from uok_backends.system_xkb_install import remove_profile_system_layout
@@ -55,27 +55,18 @@ def importar_configuracion(_):
             '|| true')
         if not name:
             return
-        base_id = safe_id(name)
-        layout_id = unique_layout_id(base_id)
         xkb_file = sh('zenity --file-selection '
             '--title="Select XKB / symbols file" '
             '|| true')
         if not xkb_file:
             return
-        dest_xkb = USER_XKB / layout_id
-        dest_xkb.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(xkb_file, dest_xkb)
-        profile = {"id": layout_id, "name": name, "xkb_file": str(dest_xkb)}
-        profile_file = PROFILES / f"{layout_id}.json"
-        profile_file.parent.mkdir(parents=True, exist_ok=True)
-        profile_file.write_text(json.dumps(profile, indent=2, ensure_ascii=False))
-        wayland_note = ""
-        if is_gnome_wayland():
-            wayland_note = " (saved locally; use uok publish to test user XKB)"
-        if layout_id != base_id:
-            notify("Keyboard", f"Configuration {name} imported as {layout_id}{wayland_note}")
-        else:
-            notify("Keyboard", f"Configuration {name} imported{wayland_note}")
+        local = Path(_APP.__file__).resolve().with_name("uok") if _APP else Path(__file__).resolve().parent.parent / "uok"
+        cmd = [sys.executable, str(local)] if local.is_file() else ["uok"]
+        result = subprocess.run(cmd + ["import", "--name", name, "--xkb", xkb_file, "--print-id"],
+                                capture_output=True, text=True)
+        if result.returncode:
+            raise ValueError((result.stderr or result.stdout).strip() or "Error al publicar")
+        notify("Keyboard", result.stderr.strip() or f"Configuration {result.stdout.strip()} imported")
         _restart_indicator()
     except Exception as exc:
         try:

@@ -1,5 +1,7 @@
 import hashlib
 import json
+import os
+import tempfile
 import re
 import unicodedata
 from pathlib import Path
@@ -81,7 +83,8 @@ def unique_layout_id(base_id, profiles_dir=PROFILES, user_xkb_dir=USER_XKB):
     while True:
         profile_file = profiles_dir / f"{candidate}.json"
         xkb_file = user_xkb_dir / candidate
-        if not profile_file.exists() and not xkb_file.exists():
+        if not (profile_file.exists() or profile_file.is_symlink() or
+                xkb_file.exists() or xkb_file.is_symlink()):
             return candidate
         candidate = f"{base_id}_{counter}"
         counter += 1
@@ -96,3 +99,71 @@ def delete_file_if_safe(path_str, extra_allowed_dirs=()):
     allowed = any(str(path).startswith(str(directory) + "/") or path == directory for directory in allowed_dirs)
     if allowed and path.exists() and path.is_file():
         path.unlink()
+
+
+def _create_file(path, data):
+    """Atomically create without replacing an existing file or symlink."""
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+            handle.close()
+            os.link(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def create_published_profile(name, xkb_file, profiles_dir=PROFILES,
+                             user_xkb_dir=USER_XKB, *, shortcuts=None, drafts=None):
+    """Save and publish a new profile, never change the active keyboard.
+
+    Publication validates both the staged and installed map. On a normal
+    failure remove only files created by this invocation, not existing
+    profiles or publications. A process crash may leave a local profile,
+    which can be recovered using the explicit publication command.
+    """
+    from . import user_xkb
+    profiles_dir, user_xkb_dir = Path(profiles_dir), Path(user_xkb_dir)
+    for directory in (profiles_dir, user_xkb_dir):
+        if (directory.resolve() != directory or not directory.is_dir() or
+                directory.stat().st_uid != os.getuid()):
+            raise user_xkb.PublicationError("Refusing redirected or missing profile directories")
+    layout_id = unique_layout_id(safe_id(name), profiles_dir, user_xkb_dir)
+    dest = user_xkb_dir / layout_id
+    metadata = profiles_dir / (layout_id + ".json")
+    profile = {"type": "imported-profile", "id": layout_id, "name": name, "xkb_file": str(dest)}
+    if shortcuts:
+        profile["shortcuts"] = shortcuts
+    if drafts:
+        profile["shortcut_drafts"] = drafts
+    # Fail before touching local files if the identifier is not available.
+    if user_xkb.publication_exists(profile):
+        raise user_xkb.PublicationError("Existing publication for this ID; choose another name")
+    payload = Path(xkb_file).read_bytes()
+    record = (json.dumps(profile, indent=2, ensure_ascii=False) + "\n").encode()
+    created = []
+    publishing = False
+    try:
+        for path, data in ((dest, payload), (metadata, record)):
+            _create_file(path, data)
+            created.append((path, data))
+        publishing = True
+        sid = user_xkb.publish(profile, new=True)
+    except Exception as exc:
+        # If rollback itself failed, keep the metadata needed to recover an
+        # incomplete publication instead of creating an orphan.
+        if publishing:
+            try:
+                remains = user_xkb.publication_exists(profile)
+            except (OSError, user_xkb.PublicationError):
+                remains = True
+            if remains:
+                raise user_xkb.PublicationError(
+                    f"{exc}; perfil local conservado porque no se pudo descartar una publicación") from exc
+        for path, data in reversed(created):
+            if user_xkb.read_file(path) == data:
+                path.unlink()
+        raise
+    return profile, sid

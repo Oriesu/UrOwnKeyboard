@@ -139,9 +139,11 @@ def activate_profile_gnome_wayland(profile):
         if managed and not gnome_wayland.shortcuts_available():
             return ActivationResult.fail("GNOME shortcuts unavailable; update UOK and restart the session.")
         sid = user_xkb.published_source_id(profile)
-        if managed:
-            # Explicit profile activation may publish and register its single
-            # owned source. Never adopt an unverified pre-existing source.
+        ordinary = profile.get("id") not in (*user_xkb.PROBE_MARKERS, "state_probe") and not (
+            profile.get("state_probe") or profile.get("shortcut_probe"))
+        if managed or ordinary:
+            # Explicit profile activation registers its single owned source.
+            # Import/publication alone does not change the user's source list.
             sources = strict_gnome_sources()
             if sources is None:
                 return ActivationResult.fail("Cannot verify GNOME input sources")
@@ -149,15 +151,22 @@ def activate_profile_gnome_wayland(profile):
             if not sid:
                 if any(profile_removal._matches(item, target[1]) for item in sources):
                     return ActivationResult.fail("Unverified input source; nothing changed")
-                sid = user_xkb.publish(profile)
-            token = user_xkb.shortcut_token(profile)
-            if not token:
+                sid = user_xkb.publish(profile, new=True)
+            if sid != target[1]:
+                return ActivationResult.fail("Unexpected published source identity")
+            token = user_xkb.shortcut_token(profile) if managed else None
+            if managed and not token:
                 return ActivationResult.fail("Cannot verify published shortcuts")
             if target not in sources:
+                if any(profile_removal._matches(item, sid) for item in sources):
+                    return ActivationResult.fail("Conflicting configured variant; nothing changed")
+                if not managed and gnome_wayland.current_source() not in sources:
+                    return ActivationResult.fail("Cannot verify active GNOME source; source list unchanged")
                 profile_removal._write_sources(sources, sources + [target])
-            ready = gnome_wayland.confirm_shortcut_plan(sid, token)
-            if not ready.ok:
-                return ready
+            if managed:
+                ready = gnome_wayland.confirm_shortcut_plan(sid, token)
+                if not ready.ok:
+                    return ready
     except (user_xkb.PublicationError, OSError, ValueError) as exc:
         return ActivationResult.fail("Cannot verify the user XKB publication", str(exc))
     if not sid:
