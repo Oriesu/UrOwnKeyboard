@@ -94,13 +94,14 @@ class LayoutPreviewTests(unittest.TestCase):
         import ctypes.util
         if not ctypes.util.find_library("xkbcommon"):
             self.skipTest("libxkbcommon unavailable")
+        original = layout_preview.parse_symbols(layout_preview.compile_layout("es"))
         for code, values in (("KP7", ["KP_Home", "KP_7", "U2264", "U2265"]),
                              ("KPDL", ["KP_Delete", "KP_Decimal", "a", "A"]),
                              ("KPEN", ["KP_Enter", "NoSymbol", "a", "A"]),
                              ("KPAD", ["KP_Add", "KP_Add", "a", "A"])):
             with self.subTest(code=code):
                 source = ('default xkb_symbols "basic" { include "es" ' +
-                          layout_preview.keypad_declaration(code, values) + ' };')
+                          layout_preview.keypad_declaration(code, values, original.get(code, ())) + ' };')
                 layout_preview.verify_keypad_edit(source, code, values)
         # A map without physical AltGr must not be reported as working.
         source = ('default xkb_symbols "basic" { include "us" ' +
@@ -172,6 +173,92 @@ class LayoutPreviewTests(unittest.TestCase):
             self.assertNotIn("FK13", displayed)
             with self.assertRaisesRegex(ValueError, "no conserva"):
                 layout_preview.verify_special_edit(source("FK13"), "FK13", wanted, symbols.get("FK13", ()))
+
+    @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp unavailable")
+    def test_keypad_operators_preserve_native_control_alt(self):
+        from uok_backends.shortcut_layers import Keymap
+        from uok_backends.layout_preview import _compile_edit
+        original = layout_preview.compile_layout("es")
+        symbols = layout_preview.parse_symbols(original)
+        for code in sorted(layout_preview.KEYPAD_OPERATORS):
+            with self.subTest(code=code):
+                old = symbols[code]
+                if len(old) != 5:
+                    continue
+                values = [old[0], old[0], "a", "A"]
+                declaration = layout_preview.keypad_declaration(code, values, old)
+                source = 'default xkb_symbols "basic" { include "es" ' + declaration + ' };'
+                layout_preview.verify_keypad_edit(source, code, values, original_map=original)
+                with Keymap(original.encode()) as before, Keymap(_compile_edit(source).encode()) as after:
+                    for lock in (False, True):
+                        state = (False, False, True, True, False, False)
+                        self.assertEqual(after.sample(code, state, numlock=lock),
+                                         before.sample(code, state, numlock=lock))
+                with self.assertRaisesRegex(ValueError, "no distingue NumLock"):
+                    layout_preview.keypad_declaration(code, ["a", "b", "c", "C"], old)
+                with self.assertRaisesRegex(ValueError, "mapa original"):
+                    layout_preview.keypad_declaration(code, values)
+                legacy = ('default xkb_symbols "basic" { include "es" '
+                          f'replace key <{code}> {{ type[Group1] = "FOUR_LEVEL_MIXED_KEYPAD", '
+                          f'symbols[Group1] = [ {", ".join(values)} ] }}; }};')
+                with self.assertRaisesRegex(ValueError, "niveles especiales"):
+                    layout_preview.verify_keypad_edit(legacy, code, values, original_map=original)
+
+    @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp unavailable")
+    def test_keypad_two_level_edit_retains_numeric_state(self):
+        values = ["a", "b", "NoSymbol", "NoSymbol"]
+        declaration = layout_preview.keypad_declaration("KP7", values)
+        self.assertIn('type[Group1] = "KEYPAD"', declaration)
+        source = 'default xkb_symbols "basic" { include "es" ' + declaration + ' };'
+        layout_preview.verify_keypad_edit(source, "KP7", values,
+                                          original_map=layout_preview.compile_layout("es"))
+        with self.assertRaisesRegex(ValueError, "Not an editable"):
+            layout_preview.keypad_declaration("NMLK", values)
+
+    @unittest.skipUnless(shutil.which("xkbcomp"), "xkbcomp unavailable")
+    def test_function_physical_levels_and_native_control_alt(self):
+        original = layout_preview.compile_layout("es")
+        values = ["F35", "F34", "F33", "F32"]
+        old = layout_preview.parse_symbols(original)["FK01"]
+        source = 'default xkb_symbols "basic" { include "es" override key <FK01> { [ F35, F34, F33, F32 ] }; };'
+        if len(old) > 4:
+            layout_preview.verify_special_edit(source, "FK01", values, old, original_map=original)
+        us = layout_preview.compile_layout("us")
+        with self.assertRaisesRegex(ValueError, "no es accesible físicamente"):
+            layout_preview.verify_special_edit(source.replace('include "es"', 'include "us"'),
+                "FK01", values, layout_preview.parse_symbols(us)["FK01"], original_map=us)
+
+    @unittest.skipUnless(shutil.which("xkbcli") and shutil.which("xkbcomp"), "xkbcli/xkbcomp unavailable")
+    def test_special_keys_in_normal_evdev_rules(self):
+        import subprocess
+        from uok_backends.shortcut_layers import Keymap
+        original = layout_preview.compile_layout("es")
+        symbols = layout_preview.parse_symbols(original)
+        definitions = []
+        for code in sorted(layout_preview.KEYPAD_OPERATORS):
+            if len(symbols[code]) == 5:
+                definitions.append(layout_preview.keypad_declaration(
+                    code, [symbols[code][0], symbols[code][0], "a", "A"], symbols[code]))
+        definitions.append(layout_preview.keypad_declaration("KP7", ["a", "b", "NoSymbol", "NoSymbol"]))
+        definitions.append("override key <FK01> { [ F35, F34, F33, F32 ] };")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "symbols").mkdir()
+            (root / "symbols/uok_test_special").write_text(
+                'default xkb_symbols "basic" { include "es" ' + " ".join(definitions) + ' };')
+            output = subprocess.run(["xkbcli", "compile-keymap", "--include", str(root),
+                                     "--include-defaults", "--rules", "evdev", "--layout",
+                                     "uok_test_special"], check=True, capture_output=True).stdout
+            with Keymap(output) as actual, Keymap(original.encode()) as before:
+                for num in (False, True):
+                    for code in sorted(layout_preview.KEYPAD_OPERATORS):
+                        if len(symbols[code]) == 5:
+                            state = (False, False, True, True, False, False)
+                            self.assertEqual(actual.sample(code, state, numlock=num),
+                                             before.sample(code, state, numlock=num))
+                            self.assertEqual(actual.sample(code, (False, False, False, False, False, True), numlock=num)[0], "a")
+                    self.assertEqual(actual.sample("KP7", (False,) * 6, numlock=num)[0], "b" if num else "a")
+                    self.assertEqual(actual.sample("FK01", (False,) * 6, numlock=num)[0], "F35")
 
     def test_invalid_include_rejected_before_compilation(self):
         with patch.object(layout_preview.subprocess, "run") as run:

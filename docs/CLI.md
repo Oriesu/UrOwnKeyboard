@@ -417,8 +417,17 @@ editor. Las posiciones de función y multimedia que no admiten una edición
 XKB comprobable no se muestran en ninguna de las tres vistas. Antes de
 editar una tecla de función o multimedia, UOK comprueba el orden de carga
 XKB y que una modificación del perfil no quede sobrescrita por inet(evdev)
-ni altere niveles superiores. No modifica firmware, controladores ni archivos
-globales. El zoom de cada vista cambia en pasos del 2,5 % y redimensiona las
+ni altere niveles superiores. Además comprueba que las cuatro salidas sean
+accesibles con modificadores físicos, no solo que aparezcan en el mapa.
+NumLock permanece protegido en el editor. Los operadores numéricos con
+un quinto nivel nativo Ctrl+Alt conservan dicho nivel y solo admiten una
+misma salida base con y sin NumLock; el editor rechaza valores distintos.
+Los dígitos con dos niveles usan explícitamente el tipo KEYPAD incluso
+si se asignan letras. Para añadir AltGr se usa el tipo mixto nativo,
+en el cual Shift invierte NumLock también cuando está desactivado; el
+editor informa de esta diferencia. No se garantiza equivalencia con todos
+los estados originales de un teclado propietario. No modifica firmware,
+controladores ni archivos globales. El zoom de cada vista cambia en pasos del 2,5 % y redimensiona las
 teclas existentes sin reconstruirlas. Los controles «Caps» y «Num» del
 panel de atajos simulan Caps Lock y Num Lock sin alterar el estado de la
 sesión ni la combinación que se está editando. La salida se consulta en

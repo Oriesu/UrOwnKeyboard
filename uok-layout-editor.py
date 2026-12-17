@@ -280,7 +280,14 @@ class EditKeyDialog(Gtk.Dialog):
         box.set_margin_bottom(12)
         box.set_margin_start(12)
         box.set_margin_end(12)
-        info = Gtk.Label(label="Valores actuales de la tecla. Cambia sólo lo que quieras modificar.")
+        description = "Valores actuales de la tecla. Cambia sólo lo que quieras modificar."
+        if code in physical_keys.KEYPAD_CODES - {"NMLK"}:
+            if len(parent.base_symbols.get(code, ())) > 4:
+                description += "\nNumLock no distingue este operador; se conserva su nivel especial Ctrl+Alt."
+            else:
+                description += "\nCon AltGr adicional, Shift invierte NumLock en el tipo XKB mixto."
+        info = Gtk.Label(label=description)
+        info.set_line_wrap(True)
         info.set_xalign(0)
         box.pack_start(info, False, False, 0)
         grid = Gtk.Grid(column_spacing=8, row_spacing=8)
@@ -797,7 +804,11 @@ class UokLayoutEditor(Gtk.Window):
         btn.set_hexpand(False)
         btn.set_label(self.button_label(code, fallback))
         btn.set_tooltip_text(self.key_tooltip(code))
-        btn.connect("clicked", self.on_edit_key, code)
+        if code == "NMLK":
+            btn.set_sensitive(False)
+            btn.set_tooltip_text("NumLock: estado nativo protegido")
+        else:
+            btn.connect("clicked", self.on_edit_key, code)
         self.buttons[code] = (btn, fallback)
         return btn
 
@@ -829,6 +840,8 @@ class UokLayoutEditor(Gtk.Window):
             btn.set_tooltip_text(self.key_tooltip(code))
 
     def on_edit_key(self, _button, code):
+        if code == "NMLK":
+            return
         special = physical_keys.is_function(code) or physical_keys.media_position(code, self.base_symbols.get(code, ()))
         if special and code not in (physical_keys.native_special_editability((code,)) or ()):
             self.message("Tecla de función no editable por este backend",
@@ -861,16 +874,15 @@ class UokLayoutEditor(Gtk.Window):
                     try:
                         layout_preview.verify_special_edit(
                             self.build_xkb("UOK validation", changes={**self.changes, code: new_symbols}),
-                            code, new_symbols, self.base_symbols.get(code, ()))
+                            code, new_symbols, self.base_symbols.get(code, ()), original_map=self.base_keymap)
                     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                         self.message("Cambio no verificable", str(exc), Gtk.MessageType.WARNING)
                         continue
-                if (code in physical_keys.KEYPAD_CODES - {"NMLK"} and new_symbols != base
-                        and any(s != "NoSymbol" for s in new_symbols[2:])):
+                if code in physical_keys.KEYPAD_CODES - {"NMLK"} and new_symbols != base:
                     try:
                         layout_preview.verify_keypad_edit(
                             self.build_xkb("UOK validation", changes={**self.changes, code: new_symbols}),
-                            code, new_symbols)
+                            code, new_symbols, original_map=self.base_keymap)
                     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                         self.message("Cambio no verificable", str(exc), Gtk.MessageType.WARNING)
                         continue
@@ -934,9 +946,9 @@ class UokLayoutEditor(Gtk.Window):
         lines = [f'    name[Group1] = {json.dumps(name, ensure_ascii=False)};','']
         for code in sorted(changes):
             symbols = changes[code]
-            if (code in physical_keys.KEYPAD_CODES - {"NMLK"} and
-                    any(s != "NoSymbol" for s in symbols[2:])):
-                lines.append("    " + layout_preview.keypad_declaration(code, symbols))
+            if code in physical_keys.KEYPAD_CODES - {"NMLK"}:
+                lines.append("    " + layout_preview.keypad_declaration(
+                    code, symbols, self.base_symbols.get(code, ())))
             else:
                 lines.append(f'    override key <{code}> {{ [ {", ".join(symbols[:4])} ] }};')
         if self.base_source_bytes is not None:

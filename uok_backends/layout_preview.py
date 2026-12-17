@@ -175,50 +175,109 @@ def compact_symbol(symbol):
     return symbol if len(symbol) <= 5 else "…"
 
 
-def verify_special_edit(source, code, wanted, original=()):
-    """Reject an edit overwritten by inet or one that loses higher levels."""
-    with tempfile.TemporaryDirectory(prefix="uok-special-edit-") as directory:
+def _compile_edit(source):
+    with tempfile.TemporaryDirectory(prefix="uok-key-edit-") as directory:
         path = Path(directory) / "probe"
         path.write_text(source, encoding="utf-8")
-        actual = parse_symbols(compile_layout("probe", original=path)).get(code, [])
-    def levels(values):
-        return tuple((list(values) + ["NoSymbol"] * 4)[:4])
-    if levels(actual) != levels(wanted):
+        return compile_layout("probe", original=path)
+
+
+def _levels(values):
+    return tuple((list(values) + ["NoSymbol"] * 4)[:4])
+
+
+def verify_special_edit(source, code, wanted, original=(), *, original_map=None):
+    """Check physical modifier levels and preserve higher native function levels."""
+    text = _compile_edit(source)
+    actual = parse_symbols(text).get(code, [])
+    if _levels(actual) != _levels(wanted):
         raise ValueError(f"<{code}>: XKB no conserva los niveles solicitados ({', '.join(actual) or 'sin símbolo'}).")
     if tuple(actual[4:]) != tuple(original[4:]):
         raise ValueError(f"<{code}>: la edición alteraría niveles especiales superiores a los cuatro editables.")
+    from .shortcut_layers import Keymap
+    with Keymap(text.encode()) as keymap:
+        for index, value in enumerate(_levels(wanted)):
+            if value == "NoSymbol":
+                continue
+            for num in (False, True):
+                state = (bool(index & 1), False, False, False, False, bool(index & 2))
+                actual = keymap.sample(code, state, numlock=num)[0]
+                if actual != keymap.canonical(value):
+                    raise ValueError(f"<{code}>: el nivel {index + 1} no es accesible físicamente ({actual}).")
+        if original_map:
+            _verify_control_alt(original_map, keymap, code)
 
 
-# NumLock and Shift are independent of AltGr for these character levels.
-# The standard XKB mixed type is available without user or system type files.
-def keypad_declaration(code, symbols):
+def _verify_control_alt(original_map, keymap, code):
+    from .shortcut_layers import Keymap
+    with Keymap(original_map.encode()) as before:
+        for num in (False, True):
+            state = (False, False, True, True, False, False)
+            previous = before.sample(code, state, numlock=num)
+            ordinary = before.sample(code, (False,) * 6, numlock=num)
+            # If Ctrl+Alt simply forwarded the ordinary symbol, edits to the
+            # ordinary level may change it intentionally. Protect distinct
+            # native outputs and types that consume the modifier chord.
+            if (previous[0] != ordinary[0] or not {"Control", "Alt"} <= set(previous[1])):
+                if previous != keymap.sample(code, state, numlock=num):
+                    raise ValueError(f"<{code}>: la edición alteraría el estado nativo Ctrl+Alt.")
+
+
+# NumLock is a protected lock trigger. The CTRL+ALT operator type has a
+# separate fifth native level and does not depend on NumLock.
+KEYPAD_OPERATORS = frozenset({"KPAD", "KPSU", "KPDV", "KPMU"})
+
+
+def keypad_declaration(code, symbols, original=()):
     from .physical_keys import KEYPAD_CODES
     if code not in KEYPAD_CODES or code == "NMLK":
         raise ValueError("Not an editable keypad character key")
-    values = list(symbols[:4])
-    values += ["NoSymbol"] * (4 - len(values))
+    values = list(_levels(symbols))
+    if code in KEYPAD_OPERATORS and not original:
+        raise ValueError(f"<{code}>: se requiere el mapa original para proteger niveles especiales.")
     if values[1] == "NoSymbol":
         values[1] = values[0]
+    if len(original) > 4:
+        if code not in KEYPAD_OPERATORS or len(original) != 5:
+            raise ValueError(f"<{code}>: niveles especiales del teclado numérico no compatibles.")
+        if values[0] != values[1]:
+            raise ValueError(f"<{code}>: este operador no distingue NumLock sin perder Ctrl+Alt.")
+        # Keep the native fifth level explicitly: replacing the type with the
+        # mixed keypad type would discard it (or change its effective state).
+        for index in (2, 3):
+            if values[index] == "NoSymbol":
+                values[index] = values[0] if index == 2 else values[2]
+        return (f'replace key <{code}> {{ type[Group1] = "CTRL+ALT", '
+                f'symbols[Group1] = [ {", ".join(values + [original[4]])} ] }};')
+    if not any(value != "NoSymbol" for value in values[2:]):
+        # A plain two-level declaration can be inferred as TWO_LEVEL or
+        # ALPHABETIC if the user enters ordinary letters. Specify KEYPAD.
+        if code in KEYPAD_OPERATORS or code == "KPEN":
+            if values[0] == values[1]:
+                return f'replace key <{code}> {{ type[Group1] = "ONE_LEVEL", [ {values[0]} ] }};'
+        return (f'replace key <{code}> {{ type[Group1] = "KEYPAD", '
+                f'symbols[Group1] = [ {", ".join(values[:2])} ] }};')
     return (f'replace key <{code}> {{ type[Group1] = "FOUR_LEVEL_MIXED_KEYPAD", '
             f'symbols[Group1] = [ {", ".join(values)} ] }};')
 
 
-def verify_keypad_edit(source, code, symbols):
-    """Check the actual keysym with physical RAlt and both NumLock states."""
-    with tempfile.TemporaryDirectory(prefix="uok-keypad-") as directory:
-        path = Path(directory) / "symbols"
-        path.write_text(source, encoding="utf-8")
-        text = compile_layout("uok_preview", original=path)
-    values = list(symbols[:4])
-    values += ["NoSymbol"] * (4 - len(values))
+def verify_keypad_edit(source, code, symbols, *, original_map=None):
+    """Check requested physical states and preserve native extra levels."""
+    text = _compile_edit(source)
+    values = list(_levels(symbols))
     if values[1] == "NoSymbol":
         values[1] = values[0]
+    original = parse_symbols(original_map).get(code, []) if original_map else []
+    actual_levels = parse_symbols(text).get(code, [])
+    if original[4:] != actual_levels[4:] and original_map is not None:
+        raise ValueError(f"<{code}>: la edición alteraría niveles especiales superiores.")
     from .shortcut_layers import Keymap
     with Keymap(text.encode()) as keymap:
         for num_lock in (False, True):
+            # XKB's mixed keypad type also uses Shift to invert the numeric
+            # state. Check it explicitly, rather than only sampling AltGr.
             for modifiers, index in (((), int(num_lock)), (("altgr",), 2),
                                      (("shift", "altgr"), 3)):
-                # Unspecified levels can fall back to another level.
                 if values[index] == "NoSymbol":
                     continue
                 actual = keymap.sample(code, ("shift" in modifiers, False, False, False,
@@ -229,6 +288,19 @@ def verify_keypad_edit(source, code, symbols):
                                      f"{'+'.join(modifiers) or 'Normal'} "
                                      f"(NumLock {'activo' if num_lock else 'inactivo'}): {actual}. "
                                      "Comprueba que la distribución base dispone de AltGr.")
+            if len(original) > 4:
+                expected = values[0]
+            elif any(s != "NoSymbol" for s in values[2:]):
+                expected = values[int(not num_lock)]
+            else:
+                expected = values[0]
+            if expected != "NoSymbol":
+                shifted = keymap.sample(code, (True, False, False, False, False, False),
+                                        numlock=num_lock)[0]
+                if shifted != keymap.canonical(expected):
+                    raise ValueError(f"<{code}>: el estado Shift/NumLock no coincide ({shifted}).")
+        if original_map:
+            _verify_control_alt(original_map, keymap, code)
 
 
 def edit_symbols_source(source, declarations):
