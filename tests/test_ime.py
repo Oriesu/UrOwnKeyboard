@@ -128,3 +128,39 @@ class BridgeIMETests(unittest.TestCase):
             call.assert_called_once_with("HasInputSource", "ibus", "mozc-jp")
         with patch.object(bridge, "_call", return_value=subprocess.CompletedProcess([], 1, "", "UnknownMethod")):
             self.assertIsNone(bridge.has_input_source("ibus", "mozc-jp"))
+
+class RefreshTests(unittest.TestCase):
+    def setUp(self):
+        self.source = ("xkb", "es")
+        self.sources = [self.source]
+        self.addCleanup(patch.stopall)
+        patch.object(ime, "is_gnome_wayland", return_value=True).start()
+        patch.object(ime.system, "strict_gnome_sources", return_value=self.sources).start()
+        self.current = patch.object(ime.bridge, "current_source", return_value=self.source).start()
+        self.command = patch.object(ime.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")).start()
+        patch.object(ime.time, "sleep").start()
+
+    def test_waits_until_requested_engine_announced(self):
+        engine = ime.Engine("anthy", "Anthy", "Japanese")
+        with patch.object(ime, "installed_engines", side_effect=[[], ime.IMEError("restarting"), [engine]]):
+            self.assertEqual(ime.refresh_registry(lambda xs: engine in xs), [engine])
+        self.assertEqual([call.args[0] for call in self.command.call_args_list],
+                         [["ibus", "write-cache"], ["ibus", "restart"]])
+
+    def test_refuses_when_composition_active(self):
+        self.sources.append(("ibus", "anthy"))
+        self.current.return_value = self.sources[-1]
+        with self.assertRaises(ime.IMEError):
+            ime.refresh_registry()
+        self.command.assert_not_called()
+
+    def test_unconfirmed_engine_never_reports_success(self):
+        with patch.object(ime, "installed_engines", return_value=[]):
+            with self.assertRaisesRegex(ime.IMEError, "todavía no confirma"):
+                ime.refresh_registry(lambda xs: bool(xs))
+
+    def test_failed_cache_write_never_restarts(self):
+        self.command.return_value = subprocess.CompletedProcess([], 1, "", "error")
+        with self.assertRaises(ime.IMEError):
+            ime.refresh_registry()
+        self.command.assert_called_once()

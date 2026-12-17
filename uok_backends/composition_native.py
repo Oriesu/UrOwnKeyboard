@@ -177,7 +177,7 @@ def publish(ident):
         else:
             atomic_write(path, old)
         raise
-    return ActivationResult.ok_result("Método publicado localmente. Si no aparece en IBus, cierra sesión y vuelve a entrar.")
+    return ActivationResult.ok_result("Método publicado localmente. Selecciona Activar para recargar IBus si aún no aparece.")
 
 
 @_serialized
@@ -203,17 +203,25 @@ def unpublish(ident):
     return ActivationResult.ok_result("Publicación retirada; se conserva el diccionario. La lista IBus puede requerir una nueva sesión.")
 
 
-def validate_activation(ident):
+def validate_activation(ident, *, require_live=True):
     old, _ = _owned(ident)
     if old is None:
         raise c.CompositionError("Publica primero el método.")
     if old != compile_mim(c.get(ident)):
         raise c.CompositionError("Hay cambios locales sin publicar.")
     engine = engine_id(ident)
-    if engine not in {e.id for e in ime.installed_engines()}:
+    if require_live and engine not in {e.id for e in ime.installed_engines()}:
         raise c.CompositionError("IBus aún no anuncia el método. Cierra sesión y vuelve a entrar.")
     return engine
 
 
-def activate(ident):
-    return ime.activate(validate_activation(ident))
+def activate(ident, *, refresh=False):
+    engine = validate_activation(ident, require_live=not refresh)
+    if refresh:
+        try:
+            live = {e.id for e in ime.installed_engines()}
+        except ime.IMEError:
+            live = set()
+        if engine not in live:
+            ime.refresh_registry(lambda engines: any(e.id == engine for e in engines))
+    return ime.activate(engine)

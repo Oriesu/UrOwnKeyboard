@@ -40,6 +40,7 @@ añadir y retirar fuentes. En otros escritorios solo se consulta el catálogo.
 uok ime list
 uok ime catalog
 uok ime install NOMBRE_DEL_PAQUETE
+uok ime refresh
 uok ime activate ID_DEL_MOTOR
 uok ime deactivate
 uok current
@@ -59,7 +60,13 @@ qué paquete proporciona una fuente o la retirada afectaría a otros paquetes,
 se bloquea. Instalar utiliza APT y requiere pkexec; los repositorios se consultan
 sin actualizar sus índices automáticamente. Un paquete puede contener varios
 motores, que aparecen individualmente tras su instalación y detección por IBus.
-Si IBus no recarga su catálogo, vuelve a entrar en la sesión.
+Si IBus aún no anuncia un motor instalado, «Activar» permite confirmar una
+recarga de su caché y reinicio del servicio en la sesión actual, desde
+escritura normal. No requiere sudo ni altera las fuentes GNOME. Si aparecen
+varios motores del paquete, elige el deseado de la lista; no se selecciona
+uno arbitrariamente. El equivalente explícito por CLI es `uok ime refresh`,
+seguido de `uok ime list` y la activación del identificador exacto. Si IBus
+o GNOME no confirman la recarga, cierra sesión y vuelve a entrar.
 También se puede seleccionar con `uok activate ibus:ID_DEL_MOTOR`. El gestor
 gráfico se abre desde el editor o indicador y contiene un campo de prueba.
 

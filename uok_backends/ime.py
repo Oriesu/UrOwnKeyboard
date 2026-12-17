@@ -1,6 +1,6 @@
 """Native input methods: inventory and explicit GNOME Wayland source operations.
 
-An IME is not an XKB symbols file. Never start daemons, install packages,
+An IME is not an XKB symbols file. Only explicitly refresh the existing IBus service; never install packages,
 intercept keys, write system registries or synthesize input here.
 """
 from dataclasses import dataclass
@@ -60,6 +60,48 @@ def installed_engines():
     if result.returncode:
         raise IMEError("IBus no confirmó el catálogo de motores: " + result.stderr.strip())
     return parse_engines(result.stdout)
+
+
+
+def refresh_registry(expected=None):
+    """Explicit, user-session-only native refresh; never kill or launch a daemon."""
+    if not is_gnome_wayland():
+        raise IMEError("La recarga protegida requiere GNOME Wayland.")
+    sources = system.strict_gnome_sources()
+    current = bridge.current_source()
+    if sources is None or current not in sources or current[0] != "xkb":
+        raise IMEError("Selecciona escritura normal antes de recargar IBus.")
+    # IBus owns its registry. Refresh its user cache, then ask its supported
+    # restart command to reload the service (no sudo, no process termination).
+    for command in ("write-cache", "restart"):
+        if system.strict_gnome_sources() != sources or bridge.current_source() != current:
+            raise IMEError("La fuente cambió durante la recarga; repite desde escritura normal.")
+        try:
+            result = subprocess.run(["ibus", command], text=True, capture_output=True,
+                                    timeout=20, env={**os.environ, "LC_ALL": "C"})
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise IMEError(f"No se pudo recargar IBus ({command}): {exc}") from exc
+        if result.returncode:
+            raise IMEError(f"IBus no confirmó {command}: " + (result.stderr or result.stdout).strip()
+                           + ". Cierra sesión y vuelve a entrar.")
+    # A successful restart command does not mean the new engine is live yet.
+    for attempt in range(20):
+        try:
+            engines = installed_engines()
+        except IMEError:
+            engines = None
+        observed_sources = system.strict_gnome_sources()
+        observed_current = bridge.current_source()
+        if observed_sources is not None and observed_sources != sources:
+            raise IMEError("GNOME cambió sus fuentes durante la recarga; no se activará ningún método.")
+        if observed_current is not None and observed_current != current:
+            raise IMEError("La selección cambió durante la recarga; no se activará ningún método.")
+        if (engines is not None and observed_sources == sources and observed_current == current
+                and (expected is None or expected(engines))):
+            return engines
+        if attempt < 19:
+            time.sleep(.25)
+    raise IMEError("IBus todavía no confirma el catálogo solicitado. Cierra sesión y vuelve a entrar.")
 
 
 def configured_engines():

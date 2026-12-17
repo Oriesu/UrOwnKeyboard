@@ -196,6 +196,30 @@ def catalog():
     return sorted(result, key=lambda row: (row.language.casefold(), row.label.casefold(), row.package)), warning, current
 
 
+
+def activate_package(package, engine=None):
+    """Resolve an installed package only to a unique, live, owned engine."""
+    packages = package_inventory()
+    item = packages.get(package)
+    if not item or not item.installed or not is_package(package):
+        raise ime.IMEError("El paquete no está instalado.")
+    def matches(engines):
+        owner = providers(packages, {e.id for e in engines})
+        return [e for e in engines if owner.get(e.id) == package and (not engine or e.id == engine)]
+    try:
+        engines = ime.installed_engines()
+    except ime.IMEError:
+        engines = []
+    found = matches(engines)
+    if not found:
+        engines = ime.refresh_registry(lambda live: bool(matches(live)))
+        found = matches(engines)
+    if len(found) != 1:
+        raise ime.IMEError("El paquete ofrece varios métodos; selecciona uno de sus motores en el catálogo: "
+                           + ", ".join(e.label for e in found))
+    return ime.activate(found[0].id)
+
+
 def _privileged(args):
     # No shell, no user-provided arbitrary command, no credentials handled by UOK.
     try:
@@ -217,7 +241,7 @@ def install(package):
     _privileged(["/usr/bin/apt-get", "--yes", "--no-remove", "--no-install-recommends", "install", package])
     if not package_inventory().get(package, item).installed:
         raise ime.IMEError("APT no confirmó la instalación.")
-    return ActivationResult.ok_result("Paquete instalado. Si IBus aún no anuncia los motores, vuelve a entrar en la sesión.")
+    return ActivationResult.ok_result("Paquete instalado. Selecciona Activar para recargar IBus si el motor aún no aparece.")
 
 
 def uninstall(package):

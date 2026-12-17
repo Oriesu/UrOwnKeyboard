@@ -77,3 +77,30 @@ class PackageTests(unittest.TestCase):
             self.assertTrue(pk.uninstall("ibus-mozc").ok)
         write.assert_called_once_with(sources, [sources[0], sources[2]])
         action.assert_called_once_with(["/usr/bin/dpkg", "--remove", "ibus-mozc"])
+
+    def test_activate_installed_package_waits_for_real_engine(self):
+        anthy = pk.Package("ibus-anthy", "Anthy", "Japanese", True, True)
+        engine = ime.Engine("anthy", "Anthy", "Japanese")
+        def refresh(check):
+            self.assertTrue(check([engine]))
+            return [engine]
+        with patch.object(pk, "package_inventory", return_value={anthy.name: anthy}), \
+             patch.object(pk, "_owned_engines", return_value={"anthy"}), \
+             patch.object(ime, "installed_engines", return_value=[]), \
+             patch.object(ime, "refresh_registry", side_effect=refresh) as reloader, \
+             patch.object(ime, "activate") as activate:
+            pk.activate_package(anthy.name)
+        reloader.assert_called_once()
+        activate.assert_called_once_with("anthy")
+
+    def test_package_multiple_live_engines_does_not_guess(self):
+        engines = [ime.Engine("mozc-jp", "Mozc", "Japanese"), ime.Engine("mozc-on", "Mozc on", "Japanese")]
+        with patch.object(pk, "package_inventory", return_value={self.installed.name: self.installed}), \
+             patch.object(pk, "_owned_engines", return_value=set()), \
+             patch.object(ime, "installed_engines", return_value=engines), \
+             patch.object(ime, "refresh_registry") as reloader, \
+             patch.object(ime, "activate") as activate:
+            with self.assertRaisesRegex(ime.IMEError, "varios métodos"):
+                pk.activate_package(self.installed.name)
+        reloader.assert_not_called()
+        activate.assert_not_called()

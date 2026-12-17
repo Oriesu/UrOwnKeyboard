@@ -37,7 +37,7 @@ def show(parent=None):
     # Columns: language, name, engine/package, state, stable row index.
     model = Gtk.ListStore(str, str, str, str, int)
     view = Gtk.TreeView(model=model)
-    for title, column in (("Idioma", 0), ("Método", 1), ("Identificador / paquete", 2), ("Estado", 3)):
+    for title, column in (("Idioma", 0), ("Método", 1), ("Estado", 3), ("Identificador / paquete", 2)):
         col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=column)
         col.set_resizable(True)
         view.append_column(col)
@@ -81,6 +81,10 @@ def show(parent=None):
         index = store[it][4]
         return inventory[index] if 0 <= index < len(inventory) else None
 
+    def can_refresh(row):
+        return bool(row and current and current[0] == "xkb" and not row.ready
+                    and ((row.custom and row.published) or (row.package and row.installed)))
+
     def sensitivity(*_):
         row = selected()
         normal = bool(current and current[0] == "xkb")
@@ -92,7 +96,7 @@ def show(parent=None):
         buttons["install"].set_label("Publicar" if row and row.custom else "Instalar")
         buttons["uninstall"].set_label("Retirar publicación" if row and row.custom else "Desinstalar")
         buttons["activate"].set_sensitive(bool(not busy and supported and current and row and
-                                                row.ready and current != ("ibus", row.engine)))
+                                                (row.ready or can_refresh(row)) and current != ("ibus", row.engine)))
         # Always allow returning to normal typing, irrespective of selection.
         buttons["deactivate"].set_sensitive(bool(not busy and supported and current and current[0] == "ibus"))
         refresh_button.set_sensitive(not busy)
@@ -114,7 +118,7 @@ def show(parent=None):
             elif row.custom:
                 state = "Publicado" if row.ready else "Publicado · pendiente de IBus o cambios" if row.published else "Diccionario local"
             elif row.installed:
-                state = "Instalado" if row.ready else "Instalado · pendiente de IBus"
+                state = "Instalado" if row.ready else "Pendiente de IBus"
             elif row.configured:
                 state = "Configurado · no disponible"
             else:
@@ -122,6 +126,12 @@ def show(parent=None):
             it = model.append((row.language, row.label, row.engine or row.package, state, index))
             if keep == (row.engine, row.package):
                 view.get_selection().select_iter(it)
+        # Packages initially have no engine ID; preserve selection when a
+        # single real engine becomes visible after the refresh.
+        if view.get_selection().get_selected()[1] is None and keep and len(keep) == 2 and keep[1]:
+            matches = [it for it in model if it[4] < len(inventory) and inventory[it[4]].package == keep[1]]
+            if len(matches) == 1:
+                view.get_selection().select_path(matches[0].path)
         if current and current[0] == "xkb":
             active_label.set_text("Escritura normal · " + current[1])
         elif current and current[0] == "ibus":
@@ -168,6 +178,18 @@ def show(parent=None):
         if busy or (not row and operation != "deactivate"):
             return
         ident = row.package if operation in ("install", "uninstall") else row.engine if row else ""
+        refresh_needed = operation == "activate" and can_refresh(row)
+        if refresh_needed:
+            confirm = Gtk.MessageDialog(transient_for=dialog, modal=True,
+                message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.OK_CANCEL,
+                text="¿Recargar IBus y activar " + row.label + "?",
+                secondary_text="El método está instalado, pero IBus aún no lo anuncia. Se actualizará el catálogo "
+                               "y se reiniciará IBus en tu sesión. Puede interrumpir brevemente la escritura; "
+                               "no se cambiarán las fuentes configuradas durante la recarga.")
+            accepted = confirm.run() == Gtk.ResponseType.OK
+            confirm.destroy()
+            if not accepted:
+                return
         if operation in ("install", "uninstall") and row.custom:
             ident = row.custom
             confirm = Gtk.MessageDialog(transient_for=dialog, modal=True,
@@ -198,6 +220,10 @@ def show(parent=None):
             try:
                 if operation == "deactivate":
                     result = ime.deactivate()
+                elif refresh_needed and row.custom:
+                    result = native.activate(row.custom, refresh=True)
+                elif refresh_needed:
+                    result = packages.activate_package(row.package, row.engine or None)
                 elif row and row.custom:
                     result = {"install": native.publish, "uninstall": native.unpublish,
                               "activate": native.activate}[operation](row.custom)

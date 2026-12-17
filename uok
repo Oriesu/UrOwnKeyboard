@@ -597,11 +597,14 @@ def cmd_ime(args):
             from uok_backends import ime_packages
             rows, warning, current = ime_packages.catalog()
             for row in rows:
-                state = "activo" if row.active else ("publicado" if row.published else "local") if row.custom else "instalado" if row.installed else "disponible" if row.available else "no confirmado"
+                state = "activo" if row.active else ("publicado" if row.published else "local") if row.custom else ("instalado" if row.ready else "pendiente de IBus") if row.installed else "disponible" if row.available else "no confirmado"
                 print(f"{row.engine or row.package} — {row.label} ({row.language}) [{state}]"
                       + (f" paquete: {row.package}" if row.package else ""))
             if warning:
                 print(warning, file=sys.stderr)
+        elif args.operation == "refresh":
+            engines = ime.refresh_registry()
+            print(f"IBus: {len(engines)} motores de composición detectados.")
         elif args.operation == "editor":
             cmd_editor(argparse.Namespace(ime=True))
         elif args.operation == "deactivate":
@@ -906,7 +909,7 @@ Command-specific help:
     p.set_defaults(func=cmd_editor)
     p = sub.add_parser("ime", help="Discover and manage native composition input methods")
     operations = p.add_subparsers(dest="operation", required=True)
-    for operation in ("list", "catalog", "add", "activate", "deactivate", "remove", "install", "uninstall", "editor"):
+    for operation in ("list", "catalog", "add", "activate", "deactivate", "remove", "install", "uninstall", "refresh", "editor"):
         command = operations.add_parser(operation)
         if operation in ("add", "activate", "remove", "install", "uninstall"):
             command.add_argument("engine", help="Exact IBus engine ID or package name (from uok ime catalog)")
