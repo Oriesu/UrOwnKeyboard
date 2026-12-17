@@ -216,7 +216,7 @@ sin cambiar los modificadores ni usar AltGr, siempre que dispongan de un
 grupo XKB dedicado. Se valida la salida con Num Lock activado y desactivado,
 así como la conservación de los demás estados. Si requieren un grupo
 condicional compartido, se rechaza la publicación para no alterar Num Lock.
-Los borradores previos requieren guardar y publicar explícitamente.
+Los borradores previos requieren guardar de nuevo; si el perfil ya está publicado, se actualiza automáticamente.
 Fn puede ser una
 función del firmware, sin evento XKB propio. Si produce otro código, UOK
 detecta su posición cuando el dispositivo la anuncia o se captura en el

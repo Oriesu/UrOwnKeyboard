@@ -1,8 +1,8 @@
 # Compatibilidad y sesiones gráficas
 
-> **Backend XKB de usuario experimental:** `uok publish ID` valida y publica un perfil bajo `$XDG_CONFIG_HOME/xkb` (por defecto `~/.config/xkb`). La selección se realiza manualmente en los ajustes nativos de GNOME si aparece. `uok unpublish ID` exige retirar antes la fuente de GNOME. No hay activación automática ni escrituras XKB globales. Se rechazan registros XML preexistentes que no sean exclusivamente de UOK. [Protocolo de pruebas](USER_XKB.md).
-
-> **Rama de desarrollo no invasiva:** UOK no escribe en el árbol XKB de sistema. En GNOME Wayland, los perfiles nuevos se guardan localmente; su publicación de usuario es experimental y la activación automática está pendiente de validación. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado. Esta rama no certifica compatibilidad Wayland.
+> **Backend XKB de usuario:** importar o crear un perfil lo publica automáticamente bajo `$XDG_CONFIG_HOME/xkb`. En GNOME Wayland, el indicador y el CLI registran la fuente propia y solicitan su activación explícita mediante el puente. `uok publish` queda para recuperación o republicación. No hay escrituras XKB globales ni modificaciones de registros ajenos. [Protocolo de pruebas](USER_XKB.md).
+>
+> **Rama de desarrollo:** la compatibilidad de cada escritorio sigue pendiente de validación funcional. `cleanup-wayland --dry-run` sigue siendo exclusivamente diagnóstico.
 
 
 ## Alcance
@@ -14,7 +14,7 @@ La matriz describe **rutas implementadas en el código**, no una batería de pru
 | Sesión | Ruta de integración | Precaución |
 | --- | --- | --- |
 | GNOME X11 | `gsettings`, XKB, indicador, extensión local | El indicador depende del entorno de panel/extensiones; comprobar cada versión de GNOME |
-| GNOME Wayland | Fuente `gsettings` + registro XKB de sistema + extensión GNOME Shell | **En transición**; nuevos registros globales bloqueados |
+| GNOME Wayland | Fuente `gsettings` + publicación XKB de usuario + extensión GNOME Shell | **En transición**; nuevos registros globales bloqueados |
 | KDE Plasma X11 | Fuentes de `kxkbrc` y XKB; apertura de ajustes | No modifica las preferencias del panel |
 | XFCE X11 | `xfconf`, XKB y ajustes de teclado | No retira componentes del panel |
 | MATE X11 | Fuentes XKB/GNOME/IBus y ajustes de teclado | Conserva indicadores nativos |
@@ -31,12 +31,12 @@ En X11, UOK puede aplicar una distribución XKB usando `setxkbmap` y `xkbcomp`. 
 Ruta implementada para un perfil UOK:
 
 1. Importación: copia y valida el archivo XKB; guarda un perfil JSON de UOK.
-2. Registro: pendiente del backend XKB de usuario. No escribe bajo el árbol XKB de sistema.
-3. GNOME: añade una fuente `('xkb', '<id>')` a `org.gnome.desktop.input-sources`.
+2. Publicación automática: instala y verifica el mapa en el catálogo XKB del usuario. No cambia la fuente activa ni escribe en el árbol XKB de sistema.
+3. GNOME: al seleccionar explícitamente el perfil, añade si falta una fuente `('xkb', '<id>')` a `org.gnome.desktop.input-sources`.
 4. Activación: solicita a GNOME Shell/GSettings el cambio de fuente mediante el puente nativo cuando está disponible.
 5. Presentación: el indicador muestra un único perfil UOK y oculta su fuente técnica duplicada de la lista.
 
-Las antiguas operaciones privilegiadas de registro están bloqueadas. Aún falta validar una alternativa externa al árbol de paquetes y comprobar la activación efectiva en GNOME Shell.
+Las antiguas operaciones privilegiadas de registro están bloqueadas. La publicación de usuario y la selección mediante GNOME están implementadas; queda ampliar la validación funcional a otras sesiones y versiones.
 
 ## Fuentes del sistema y perfiles propios
 

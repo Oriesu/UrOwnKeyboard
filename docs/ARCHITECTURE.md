@@ -1,8 +1,8 @@
 # Arquitectura y mantenimiento
 
-> **Backend XKB de usuario experimental:** `uok publish ID` valida y publica un perfil bajo `$XDG_CONFIG_HOME/xkb` (por defecto `~/.config/xkb`). La selección se realiza manualmente en los ajustes nativos de GNOME si aparece. `uok unpublish ID` exige retirar antes la fuente de GNOME. No hay activación automática ni escrituras XKB globales. Se rechazan registros XML preexistentes que no sean exclusivamente de UOK. [Protocolo de pruebas](USER_XKB.md).
-
-> **Rama de desarrollo no invasiva:** UOK no escribe en el árbol XKB de sistema. En GNOME Wayland, los perfiles nuevos se guardan localmente; su publicación de usuario es experimental y la activación automática está pendiente de validación. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado. Esta rama no certifica compatibilidad Wayland.
+> **Backend XKB de usuario:** importar o crear un perfil lo publica automáticamente bajo `$XDG_CONFIG_HOME/xkb`. En GNOME Wayland, el indicador y el CLI registran la fuente propia y solicitan su activación explícita mediante el puente. `uok publish` queda para recuperación o republicación. No hay escrituras XKB globales ni modificaciones de registros ajenos. [Protocolo de pruebas](USER_XKB.md).
+>
+> **Rama de desarrollo:** la compatibilidad de cada escritorio sigue pendiente de validación funcional. `cleanup-wayland --dry-run` sigue siendo exclusivamente diagnóstico.
 
 
 ## Componentes principales
@@ -13,7 +13,7 @@
 | `teclado-indicador.py` | Indicador GTK/AppIndicator, menú, selección y actualización de perfiles |
 | `uok-layout-editor.py` | Edición visual XKB y atajos UOK; exportación/importación |
 | `uok_xkb_symbols.py`, `uok_xkb_sources.py` | Utilidades XKB y lectura de fuentes |
-| `uok_backends/profile_store.py` | Identificadores, persistencia y duplicados de perfiles |
+| `uok_backends/profile_store.py` | Identificadores, creación con publicación, persistencia y duplicados de perfiles |
 | `uok_backends/system_sources.py` | Fuentes de escritorio GNOME, KDE, XFCE, LXQt e IBus |
 | `uok_backends/system_xkb_install.py` | Verificación de registros XKB existentes y fuentes GNOME Wayland |
 | `uok_backends/gnome_wayland.py`, `overrides.py` | Selección GNOME Wayland e integración con el indicador |
@@ -23,13 +23,13 @@
 
 ## Flujo de datos
 
-1. **Importar:** `uok import` copia símbolos XKB a `~/.xkb/symbols`, valida la compilación y guarda el JSON en `~/.config/teclado-indicador/profiles`.
+1. **Importar:** el editor y el indicador utilizan `uok import`, que crea el archivo XKB y JSON, publica el mapa XKB de usuario y revierte los archivos nuevos ante fallos ordinarios. No activa el perfil.
 2. **Activar en X11:** se ejecuta XKB sin remapeos externos.
-3. **Activar en GNOME Wayland:** La activación de perfiles personalizados queda bloqueada hasta implementar un backend XKB de usuario.
+3. **Activar en GNOME Wayland:** verifica la publicación propia, registra la fuente si falta y solicita al puente su selección exacta.
 4. **Estado visible:** `current-profile.json` almacena la selección registrada y el indicador filtra fuentes técnicas duplicadas de UOK.
 5. **Eliminar:** UOK conserva el perfil cuando detecta recursos globales o referencias GNOME que impedirían un borrado seguro.
 
-La extensión GNOME Shell observa `~/.config/teclado-indicador/gnome-wayland-source-request` y gestiona solicitudes de cambio de fuente. Esto no equivale a compatibilidad universal con otros compositores Wayland.
+La extensión GNOME Shell recibe solicitudes de cambio de fuente por D-Bus y confirma el estado activo. Esto no equivale a compatibilidad universal con otros compositores Wayland.
 
 ## Privilegios y alcance
 

@@ -2,7 +2,7 @@
 
 > **Backend XKB de usuario:** importar o crear una configuración publica automáticamente el perfil bajo `$XDG_CONFIG_HOME/xkb` (por defecto `~/.config/xkb`), sin activar ni modificar la fuente actual. En GNOME Wayland, seleccionar el perfil desde UOK registra la fuente propia y la activa mediante el puente nativo. `uok publish ID` queda como comando de recuperación o republicación de perfiles existentes. No hay escrituras XKB globales; se rechazan registros XML ajenos. [Protocolo de pruebas](docs/USER_XKB.md).
 
-> **Rama de desarrollo no invasiva:** UOK no escribe en el árbol XKB de sistema. En GNOME Wayland, los perfiles nuevos se guardan localmente; su publicación de usuario es experimental y la activación automática está pendiente de validación. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado. Esta rama no certifica compatibilidad Wayland.
+> **Rama de desarrollo no invasiva:** no se escribe en el árbol XKB de sistema. La publicación local es automática y la activación en GNOME Wayland requiere un puente operativo. El soporte de los demás escritorios sigue pendiente de validación. `cleanup-wayland --dry-run` solo informa de registros marcados por UOK sin perfil asociado.
 
 
 **UrOwnKeyboard** es un gestor de distribuciones de teclado personalizadas para Linux. Utiliza configuraciones **XKB** y atajos nativos donde existe un backend compatible y ofrece una CLI, un indicador de escritorio y un editor visual GTK.
@@ -80,7 +80,7 @@ El indicador muestra fuentes de sistema y perfiles UOK. Desde él puedes activar
 
 El editor se abre con `uok editor` o desde **New configuration → Open visual editor**. Permite partir de una fuente existente, modificar símbolos por tecla y niveles, capturar teclas adicionales, personalizar atajos, exportar XKB y guardar el resultado como perfil UOK.
 
-En **GNOME Wayland**, los perfiles nuevos se guardan localmente, pero su registro global está bloqueado. Cerrar sesión no habilita esta funcionalidad; falta validar un backend externo compatible con el compositor.
+En **GNOME Wayland**, «Añadir configuración» publica el perfil en el catálogo XKB del usuario. Seleccionarlo en el indicador registra y activa la fuente mediante el puente GNOME, sin escribir en archivos globales. La creación no modifica la fuente activa.
 
 ## Documentación
 
