@@ -73,5 +73,6 @@ class KeypadTypeTests(unittest.TestCase):
         source = 'default xkb_symbols "basic" { replace key <KP6> { type[Group1] = "UOK_KEYPAD_PRESERVE_V1", [ KP_Right, 8, 3, 1 ] }; };'
         compiled = 'key <KP6> { type[group2] = "UOK_KEYPAD_PRESERVE_V1", symbols[Group2] = [ KP_Right, 8, 3, 1 ] };'
         keypad_types.verify_compiled(source, compiled, group=1)
+        keypad_types.verify_compiled(source, compiled.replace("type[group2]", "type[2]"), group=1)
         with self.assertRaises(ValueError):
             keypad_types.verify_compiled(source, compiled, group=0)
