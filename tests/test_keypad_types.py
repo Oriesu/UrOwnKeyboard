@@ -46,3 +46,24 @@ class KeypadTypeTests(unittest.TestCase):
             self.assertIn(f"map[Shift+NumLock] = Level{on};".encode(), definitions)
             self.assertEqual(b"preserve[Shift] = Shift;" in definitions, preserve_off)
             self.assertEqual(b"preserve[Shift+NumLock] = Shift;" in definitions, preserve_on)
+
+
+    def test_numeric_glyph_assignments_from_editor(self):
+        original = preview.compile_layout("es")
+        values = ["KP_Right", "8", "3", "1"]
+        declaration = preview.keypad_declaration("KP6", values, original_map=original)
+        source = 'default xkb_symbols "basic" { include "es" ' + declaration + ' };'
+        preview.verify_keypad_edit(source, "KP6", values, original_map=original)
+        with Keymap(preview._compile_edit(source).encode()) as km:
+            for num in (False, True):
+                self.assertEqual(km.sample("KP6", (False,) * 6, numlock=num)[0], values[int(num)])
+                self.assertEqual(km.sample("KP6", (False, False, False, False, False, True), numlock=num)[0], "3")
+                self.assertEqual(km.sample("KP6", (True, False, False, False, False, True), numlock=num)[0], "1")
+
+    def test_rules_include_every_native_group(self):
+        from uok_backends.manual_shortcuts import shared_rules
+        rules = shared_rules(["uok_example"])
+        self.assertIn(b"! layout = types", rules)
+        for group in range(1, 5):
+            self.assertIn(f"! layout[{group}] = types\n  uok_example = +uok_example(basic)".encode(), rules)
+        self.assertNotIn(b"layout[2]", shared_rules(["uok_example"], primary_only=True))

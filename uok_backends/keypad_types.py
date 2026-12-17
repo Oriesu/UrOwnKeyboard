@@ -75,16 +75,33 @@ def merge(source, generated):
     return generated.rsplit(b"};", 1)[0] + body + b"};\n"
 
 
-def verify_compiled(source, resolved):
+def verify_compiled(source, resolved, *, group=0):
     """Fail closed if the native rules discarded a declared custom type."""
     text = resolved.decode() if isinstance(resolved, bytes) else resolved
     expected = declarations(source)
     actual = {}
     for code, body in re.findall(r'\bkey\s+<([^>]+)>\s*\{(.*?)\};', text, re.S):
-        match = re.search(r'\btype(?:\s*\[\s*Group1\s*\])?\s*=\s*"([^"]+)"', body)
-        if match:
-            actual[code] = match.group(1)
+        matches = dict((int(index) if index else 0, name) for index, name in re.findall(
+            r'\btype(?:\s*\[\s*Group([1-9][0-9]*)\s*\])?\s*=\s*"([^"]+)"', body))
+        actual[code] = matches.get(group + 1, matches.get(0))
     if not expected or any(actual.get(code) != kind for code, kind in expected.items()):
-        mismatches = ", ".join(f"<{code}>: {actual.get(code, 'sin tipo explícito')} (esperado {kind})"
+        mismatches = ", ".join(f"<{code}>: {actual.get(code) or 'sin tipo explícito'} (esperado {kind})"
                                for code, kind in expected.items() if actual.get(code) != kind)
-        raise ValueError("XKB no cargó el tipo de teclado numérico UOK: " + mismatches)
+        raise ValueError(f"XKB no cargó el tipo de teclado numérico UOK (grupo {group + 1}): " + mismatches)
+
+
+def verify_group(source, reference, compiled, group):
+    """Compare actual physical outputs in a grouped map against the single map."""
+    from .shortcut_layers import Keymap
+    verify_compiled(source, compiled, group=group)
+    with Keymap(reference) as before, Keymap(compiled) as after:
+        for code in declarations(source):
+            for num in (False, True):
+                for shift in (False, True):
+                    for altgr in (False, True):
+                        state = (shift, False, False, False, False, altgr)
+                        expected = before.sample(code, state, numlock=num)
+                        actual = after.sample(code, state, group, numlock=num)
+                        if actual != expected:
+                            raise ValueError(f"<{code}>: grupo {group + 1}, NumLock={num}, "
+                                             f"Shift={shift}, AltGr={altgr}: {actual} (esperado {expected})")

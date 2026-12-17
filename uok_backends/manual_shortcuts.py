@@ -149,12 +149,15 @@ def shared_keys(groups):
     return [key for _, pairs in groups for key, letter in pairs if letter is None]
 
 
-def shared_rules(ids, *, legacy=False):
-    # The unindexed rule is needed when XKB compiles a single layout.
-    # Shared shortcut definitions remain restricted to the primary group.
+def shared_rules(ids, *, legacy=False, primary_only=False):
+    # GNOME may place a layout in any of four positions. Type names are
+    # either generated per-profile or fixed portable keypad definitions.
+    # Loading a type does not change any key in the other layouts.
     pairs = "".join(f"  {sid} = +{sid}(basic)\n" for sid in sorted(ids))
-    return (("" if legacy else "! layout = types\n" + pairs)
-            + "! layout[1] = types\n" + pairs).encode()
+    sections = [] if legacy else ["! layout = types\n" + pairs]
+    for index in range(1, 2 if legacy or primary_only else 5):
+        sections.append(f"! layout[{index}] = types\n" + pairs)
+    return "".join(sections).encode()
 
 
 def original_fallbacks(config, groups, original):

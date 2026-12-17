@@ -124,7 +124,7 @@ class UserXkbTests(unittest.TestCase):
     def test_native_keypad_type_publication_and_repair(self):
         self.validate.side_effect = self.real_validate
         self.validate_live.side_effect = self.real_validate_live
-        declaration = layout_preview.keypad_declaration("KP7", ["KP_Home", "KP_7", "a", "A"])
+        declaration = layout_preview.keypad_declaration("KP6", ["KP_Right", "8", "3", "1"])
         self.original.write_text('default xkb_symbols "basic" { include "es" ' + declaration + ' };')
         self.assertEqual(user_xkb.publish(self.profile), self.sid)
         types = self.root / "types" / self.sid

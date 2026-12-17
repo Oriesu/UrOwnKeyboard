@@ -166,6 +166,7 @@ def validate(root, sid, data):
 
         if types:
             _verify_keypad_types(data, result.stdout)
+            _validate_keypad_groups(sid, data, result.stdout.encode(), stage=stage)
 
 
 def _verify_keypad_types(data, resolved):
@@ -175,6 +176,21 @@ def _verify_keypad_types(data, resolved):
         raise PublicationError(str(exc)) from exc
 
 
+def _validate_keypad_groups(sid, data, reference, *, stage=None):
+    """Verify the source when GNOME places it behind other layouts."""
+    includes = ["--include", str(stage), "--include-defaults"] if stage else []
+    # The other layouts are ordinary XKB layouts with physical AltGr.
+    for index in range(1, 4):
+        layouts = ["es", "de", "fr"][:index] + [sid]
+        try:
+            result = subprocess.run(["xkbcli", "compile-keymap", *includes, "--rules", "evdev",
+                                      "--layout", ",".join(layouts)],
+                                    capture_output=True, timeout=30, check=True)
+            keypad_types.verify_group(data, reference, result.stdout, index)
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            raise PublicationError(f"No se pudo verificar el teclado numérico en el grupo {index + 1}: {exc}") from exc
+
+
 def _validate_native_keypad(sid, data):
     if not keypad_types.types_for(data):
         return
@@ -182,6 +198,7 @@ def _validate_native_keypad(sid, data):
         result = subprocess.run(["xkbcli", "compile-keymap", "--rules", "evdev", "--layout", sid],
                                 capture_output=True, timeout=30, check=True)
         _verify_keypad_types(data, result.stdout)
+        _validate_keypad_groups(sid, data, result.stdout)
     except (OSError, subprocess.SubprocessError) as exc:
         raise PublicationError(f"Cannot verify published keypad: {exc}") from exc
 
@@ -249,12 +266,12 @@ def _compile_probe(stage=None):
             raise PublicationError("Compiled map did not apply the Ctrl probe key type")
 
 
-def _shared_rules(entries, *, legacy=False):
+def _shared_rules(entries, *, legacy=False, primary_only=False):
     probes = _probe_rules(entries)
     shared = [sid for sid, entry in entries.items() if entry and len(entry) == 3]
     if not shared:
         return probes
-    return (probes or b"") + manual_shortcuts.shared_rules(shared, legacy=legacy)
+    return (probes or b"") + manual_shortcuts.shared_rules(shared, legacy=legacy, primary_only=primary_only)
 
 
 def _probe_rules(entries):
@@ -281,7 +298,8 @@ def _type_path(root, sid, create=False):
 def _verify_shared(root, entries, *, skip=(), allow_missing_rules=False):
     rules = root / "rules/evdev.post"
     actual_rules = read_file(rules)
-    if actual_rules not in (_shared_rules(entries), _shared_rules(entries, legacy=True)) and not (allow_missing_rules and actual_rules is None):
+    if actual_rules not in (_shared_rules(entries), _shared_rules(entries, legacy=True),
+                            _shared_rules(entries, primary_only=True)) and not (allow_missing_rules and actual_rules is None):
         raise PublicationError("User evdev.post differs from the exact UOK rules; no changes made")
     for sid, entry in entries.items():
         if len(entry) == 3 and sid not in skip:
