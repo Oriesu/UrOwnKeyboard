@@ -22,17 +22,6 @@ def _open_cinnamon_keyboard_settings(app, base_open_keyboard_settings=None, _ite
     )
 
 
-def _hide_cinnamon_ibus_indicator(app):
-    if not _is_cinnamon():
-        return
-    for cmd in (
-        ["gsettings", "set", "org.freedesktop.ibus.panel", "show-icon-on-systray", "false"],
-        ["gsettings", "set", "org.freedesktop.ibus.panel", "show-im-name", "false"],
-    ):
-        try:
-            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=app.menu_env(), check=False)
-        except Exception:
-            pass
 
 
 def install(app):

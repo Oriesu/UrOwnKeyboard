@@ -23,18 +23,6 @@ def _open_mate_keyboard_settings(app, base_open_keyboard_settings=None, _item=No
     )
 
 
-def _hide_mate_native_input_indicators(app):
-    if not _is_mate():
-        return
-    # Hide IBus visual menu if MATE started it. This does not remove layouts.
-    for cmd in (
-        ["gsettings", "set", "org.freedesktop.ibus.panel", "show-icon-on-systray", "false"],
-        ["gsettings", "set", "org.freedesktop.ibus.panel", "show-im-name", "false"],
-    ):
-        try:
-            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=app.menu_env(), check=False)
-        except Exception:
-            pass
 
 
 def install(app):

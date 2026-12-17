@@ -1,7 +1,5 @@
 import ast
-import os
 import re
-import shlex
 import subprocess
 from pathlib import Path
 
@@ -90,13 +88,6 @@ def activate_gnome_source_id(source_id):
     return gnome_wayland.activate_source("xkb", source_id)
 
 
-def _xml_escape(text):
-    return (str(text or "")
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace('"', "&quot;")
-        .replace("'", "&apos;"))
 
 
 # System XKB belongs to the distribution. Do not write to it, even when

@@ -1,7 +1,7 @@
 """One physical arrangement for the distribution editor, preview and shortcuts."""
 import gi
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk, Gdk, Pango
+from gi.repository import Gtk, Pango
 from . import physical_keys
 
 

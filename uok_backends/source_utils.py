@@ -116,17 +116,16 @@ def desktop_layout_value_to_source_id(raw):
 
 def parse_gsettings_sources_literal(raw):
     try:
-        value = ast.literal_eval((raw or "").strip())
+        value = ast.literal_eval((raw or "").strip().removeprefix("@a(ss) "))
     except Exception:
+        return []
+    if not isinstance(value, (list, tuple)):
         return []
     out = []
     for item in value:
-        try:
-            source_type, source_id = item[0], item[1]
-        except Exception:
-            continue
-        if source_type and source_id:
-            out.append((str(source_type), str(source_id)))
+        if (isinstance(item, (list, tuple)) and len(item) == 2
+                and all(isinstance(part, str) and part for part in item)):
+            out.append(tuple(item))
     return unique_sources(out)
 
 

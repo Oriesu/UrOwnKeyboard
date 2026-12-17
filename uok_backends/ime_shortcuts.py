@@ -18,30 +18,42 @@ def shortcut_command(engine):
     return shlex.join([str(Path(__file__).resolve().parent.parent / "uok"), "ime", "toggle", engine])
 
 
+def _registered_bindings(gio, engines=None):
+    """Yield bindings whose registered path and command both belong to UOK."""
+    source = gio.SettingsSchemaSource.get_default()
+    if not source or not all(source.lookup(name, True) for name in (REGISTRY, ENTRY)):
+        return
+    registry = gio.Settings.new(REGISTRY)
+    prefix = "/" + REGISTRY.replace(".", "/") + "/custom-keybindings/uok-ime-"
+    from .ime import valid_engine
+    wanted = ({shortcut_path(engine) for engine in engines if valid_engine(engine)}
+              if engines is not None else None)
+    for path in dict.fromkeys(registry.get_strv("custom-keybindings")):
+        if not path.startswith(prefix) or (wanted is not None and path not in wanted):
+            continue
+        entry = gio.Settings.new_with_path(ENTRY, path)
+        command = entry.get_string("command")
+        try:
+            parts = shlex.split(command)
+            if len(parts) != 4 or parts[1:3] != ["ime", "toggle"]:
+                continue
+            engine = parts[3]
+            if path != shortcut_path(engine) or command != shortcut_command(engine):
+                continue
+        except ValueError:
+            continue
+        binding = entry.get_string("binding")
+        if binding:
+            yield engine, binding
+
+
 def assigned_shortcuts(engines, gio=None, gtk=None):
     """Return labels only for registered bindings owned by this UOK installation."""
     if gio is None or gtk is None:
         from gi.repository import Gio, Gtk
         gio, gtk = Gio, Gtk
-    source = gio.SettingsSchemaSource.get_default()
-    if not source or not all(source.lookup(name, True) for name in (REGISTRY, ENTRY)):
-        return {}
-    registry = gio.Settings.new(REGISTRY)
-    paths = set(registry.get_strv("custom-keybindings"))
     result = {}
-    from .ime import valid_engine
-    for engine in set(engines):
-        if not valid_engine(engine):
-            continue
-        path = shortcut_path(engine)
-        if path not in paths:
-            continue
-        settings = gio.Settings.new_with_path(ENTRY, path)
-        if settings.get_string("command") != shortcut_command(engine):
-            continue
-        raw = settings.get_string("binding")
-        if not raw:
-            continue
+    for engine, raw in _registered_bindings(gio, engines):
         key, mods = gtk.accelerator_parse(raw)
         if key and gtk.accelerator_valid(key, mods):
             result[engine] = gtk.accelerator_get_label(key, mods)
@@ -89,25 +101,7 @@ def assert_no_ime_collision(config, *, gio=None, gtk=None):
         gi.require_version("Gtk", "3.0")
         from gi.repository import Gio, Gtk
         gio, gtk = Gio, Gtk
-    source = gio.SettingsSchemaSource.get_default()
-    if not source or not all(source.lookup(name, True) for name in (REGISTRY, ENTRY)):
-        return
-    registry = gio.Settings.new(REGISTRY)
-    prefix = "/" + REGISTRY.replace(".", "/") + "/custom-keybindings/uok-ime-"
-    for path in registry.get_strv("custom-keybindings"):
-        if not path.startswith(prefix):
-            continue
-        entry = gio.Settings.new_with_path(ENTRY, path)
-        try:
-            command = shlex.split(entry.get_string("command"))
-            if len(command) != 4 or command[1:3] != ["ime", "toggle"]:
-                continue
-            engine = command[3]
-            if path != shortcut_path(engine) or entry.get_string("command") != shortcut_command(engine):
-                continue
-        except ValueError:
-            continue
-        raw = entry.get_string("binding")
+    for engine, raw in _registered_bindings(gio):
         collision = remap_collision(config, raw, gtk)
         if collision:
             raise ValueError("El atajo " + collision + " coincide con el atajo de alternancia del IME "

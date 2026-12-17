@@ -1,94 +1,27 @@
-import ast
 import configparser
-import os
-import subprocess
+import re
 from pathlib import Path
+
+from . import source_utils
+from .source_utils import (
+    unique_sources, sources_from_layouts_variants, source_id_from_layout_variant,
+    parse_gsettings_sources_literal, gsettings_get, xfconf_get, read_gsettings_array,
+    split_csv_nonempty, split_csv_keep_empty,
+    ibus_engine_to_source_id, desktop_layout_value_to_source_id,
+)
+from .session import desktop_text as current_desktop_text
+from .session import session_type as current_session_type
 
 GNOME_INPUT_SOURCES_SCHEMA = "org.gnome.desktop.input-sources"
 GNOME_INPUT_SOURCES_KEY = "sources"
 IBUS_GENERAL_SCHEMA = "org.freedesktop.ibus.general"
 IBUS_ENGINE_KEYS = ("engines-order", "preload-engines")
 
-def run(cmd):
-    return subprocess.run([str(x) for x in cmd],text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=False)
-
-def unique_sources(sources):
-    out = []
-    seen = set()
-    for item in sources:
-        if not item:
-            continue
-        try:
-            source_type = str(item[0])
-            source_id = str(item[1])
-        except Exception:
-            continue
-        label = item[2] if len(item) > 2 else None
-        key = (source_type, source_id)
-        if key in seen:
-            continue
-        seen.add(key)
-        if label is None:
-            out.append(key)
-        else:
-            out.append((source_type, source_id, label))
-    return out
-
-def split_csv_nonempty(text):
-    return [x.strip() for x in str(text or "").split(",") if x.strip()]
-
-def split_csv_keep_empty(text):
-    return [x.strip() for x in str(text or "").split(",")]
-
-def source_id_from_layout_variant(layout, variant=""):
-    layout = str(layout or "").strip()
-    variant = str(variant or "").strip()
-    if not layout:
-        return ""
-    return f"{layout}+{variant}" if variant else layout
-
-def sources_from_layouts_variants(layouts, variants=None):
-    layouts = split_csv_nonempty(layouts)
-    variants = split_csv_keep_empty(variants) if variants else []
-    while len(variants) < len(layouts):
-        variants.append("")
-    out = []
-    for layout, variant in zip(layouts, variants):
-        source_id = source_id_from_layout_variant(layout, variant)
-        if source_id:
-            out.append(("xkb", source_id))
-    return unique_sources(out)
-
-def parse_gsettings_sources_literal(raw):
-    try:
-        value = ast.literal_eval((raw or "").strip())
-    except Exception:
-        return []
-    out = []
-    for item in value:
-        try:
-            source_type, source_id = item[0], item[1]
-        except Exception:
-            continue
-        if source_type and source_id:
-            out.append((str(source_type), str(source_id)))
-    return unique_sources(out)
-
-def gsettings_get(schema, key):
-    result = run(["gsettings", "get", schema, key])
-    if result.returncode != 0:
-        return ""
-    return result.stdout.strip()
 
 def gnome_sources():
     raw = gsettings_get(GNOME_INPUT_SOURCES_SCHEMA, GNOME_INPUT_SOURCES_KEY)
     return parse_gsettings_sources_literal(raw)
 
-def xfconf_get(channel, prop):
-    result = run(["xfconf-query", "-c", channel, "-p", prop])
-    if result.returncode != 0:
-        return ""
-    return result.stdout.strip()
 
 def xfce_keyboard_layout_sources():
     layouts = xfconf_get("keyboard-layout", "/Default/XkbLayout")
@@ -96,35 +29,25 @@ def xfce_keyboard_layout_sources():
     return sources_from_layouts_variants(layouts, variants)
 
 def setxkbmap_sources():
-    result = run(["setxkbmap", "-query"])
-    if result.returncode != 0:
-        return []
-    layout = ""
-    variant = ""
-    for line in result.stdout.splitlines():
-        line = line.strip()
-        if line.startswith("layout:"):
-            layout = line.split(":", 1)[1].strip()
-        elif line.startswith("variant:"):
-            variant = line.split(":", 1)[1].strip()
-    return sources_from_layouts_variants(layout, variant)
+    return unique_sources(("xkb", source_id_from_layout_variant(layout, variant))
+                          for layout, variant in source_utils.setxkbmap_layout_variant_pairs())
+
 
 def kde_kxkbrc_sources():
     paths = [Path.home() / ".config" / "kxkbrc",Path.home() / ".kde" / "share" / "config" / "kxkbrc"]
     config_path = next((p for p in paths if p.exists()), None)
     if not config_path:
         return []
-    parser = configparser.ConfigParser(strict=False)
-    parser.optionxform = str
+    parser = configparser.ConfigParser(strict=False, interpolation=None)
     try:
         parser.read(config_path, encoding="utf-8")
     except Exception:
         return []
-    section = "Layout"
-    if not parser.has_section(section):
+    section = next((name for name in parser.sections() if name.casefold() == "layout"), None)
+    if section is None:
         return []
-    layouts = parser.get(section, "LayoutList", fallback="")
-    variants = parser.get(section, "VariantList", fallback="")
+    layouts = parser.get(section, "LayoutList", fallback=parser.get(section, "layouts", fallback=""))
+    variants = parser.get(section, "VariantList", fallback=parser.get(section, "variants", fallback=""))
     return sources_from_layouts_variants(layouts, variants)
 
 
@@ -139,43 +62,35 @@ def lxqt_session_sources():
     path = Path.home() / ".config" / "lxqt" / "session.conf"
     if not path.exists():
         return []
-    parser = configparser.ConfigParser(strict=False)
-    parser.optionxform = str
+    parser = configparser.ConfigParser(strict=False, interpolation=None)
     try:
         parser.read(path, encoding="utf-8")
     except Exception:
         return []
-    if not parser.has_section("Keyboard"):
+    section = next((name for name in parser.sections() if name.casefold() == "keyboard"), None)
+    if section is None:
         return []
-    layouts = _lxqt_clean_conf_value(parser.get("Keyboard", "layout", fallback=""))
-    variants = _lxqt_clean_conf_value(parser.get("Keyboard", "variant", fallback=""))
+    layouts = _lxqt_clean_conf_value(parser.get(section, "layout", fallback=""))
+    variants = _lxqt_clean_conf_value(parser.get(section, "variant", fallback=""))
     return sources_from_layouts_variants(layouts, variants)
 
 
 def ibus_engine_to_source(engine):
-    engine = str(engine or "").strip().strip("'\"")
-    if not engine.startswith("xkb:"):
-        return None
-    parts = engine.split(":")
-    if len(parts) < 2:
-        return None
-    source_id = source_id_from_layout_variant(parts[1],parts[2] if len(parts) >= 3 else "")
-    if not source_id:
-        return None
-    return ("xkb", source_id)
+    source_id = ibus_engine_to_source_id(engine)
+    return ("xkb", source_id) if source_id else None
 
-def read_gsettings_array(schema, key):
-    raw = gsettings_get(schema, key)
-    if not raw:
-        return []
-    try:
-        value = ast.literal_eval(raw)
-    except Exception:
-        import re
-        value = re.findall(r"'([^']+)'", raw)
-    if isinstance(value, (list, tuple)):
-        return [str(x) for x in value]
-    return []
+
+def _desktop_keyboard_sources(schema):
+    return unique_sources(("xkb", sid) for raw in read_gsettings_array(schema, "layouts")
+                          if (sid := desktop_layout_value_to_source_id(raw)))
+
+
+def mate_keyboard_sources():
+    return _desktop_keyboard_sources("org.mate.peripherals-keyboard-xkb.kbd")
+
+
+def libgnomekbd_keyboard_sources():
+    return _desktop_keyboard_sources("org.gnome.libgnomekbd.keyboard")
 
 
 def ibus_xkb_sources():
@@ -194,31 +109,85 @@ def ibus_xkb_sources():
             out.append(source)
     return unique_sources(out)
 
+def xkb_plugin_rc_files():
+    panel_dir = Path.home() / ".config" / "xfce4" / "panel"
+    if not panel_dir.exists():
+        return []
+    return sorted(panel_dir.glob("xkb-plugin-*.rc"))
+
+def parse_xkb_plugin_rc_file(path):
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="ignore")
+    except Exception:
+        return []
+    layouts = []
+    variants = []
+    for line in text.splitlines():
+        clean = line.strip()
+        if not clean or clean.startswith("#") or "=" not in clean:
+            continue
+        key, value = clean.split("=", 1)
+        key = key.strip().lower()
+        value = value.strip()
+        if key in {"layout", "layouts", "kbd_layouts", "model_layouts"}:
+            layouts.extend(split_csv_nonempty(value))
+        elif key in {"variant", "variants", "kbd_variants", "model_variants"}:
+            variants.extend(split_csv_keep_empty(value))
+    if not layouts:
+        for match in re.finditer(r"(?im)^\s*[^=\n]*layout[^=\n]*=\s*([^\n]+)$", text):
+            layouts.extend(split_csv_nonempty(match.group(1).strip()))
+    if not variants:
+        for match in re.finditer(r"(?im)^\s*[^=\n]*variant[^=\n]*=\s*([^\n]+)$", text):
+            variants.extend(split_csv_keep_empty(match.group(1).strip()))
+    clean_layouts = []
+    clean_variants = []
+    for value in layouts:
+        value = value.strip()
+        value = value.split()[0] if value.split() else value
+        if re.fullmatch(r"[a-z]{2,3}([+_][A-Za-z0-9_-]+)?", value):
+            clean_layouts.append(value.replace("_", "+"))
+    for value in variants:
+        value = value.strip()
+        value = value.split()[0] if value.split() else value
+        if re.fullmatch(r"[A-Za-z0-9_-]*", value):
+            clean_variants.append(value)
+    while len(clean_variants) < len(clean_layouts):
+        clean_variants.append("")
+    out = []
+    for layout, variant in zip(clean_layouts, clean_variants):
+        source_id = layout if "+" in layout else source_id_from_layout_variant(layout, variant)
+        if source_id:
+            out.append(("xkb", source_id))
+    return unique_sources(out)
+
+def xfce_xkb_plugin_sources():
+    out = []
+    for path in xkb_plugin_rc_files():
+        out.extend(parse_xkb_plugin_rc_file(path))
+    return unique_sources(out)
+
+
 def sources_for_desktop(desktop_text, session_type=""):
     text = (desktop_text or "").lower()
     session = (session_type or "").lower()
     if "kde" in text or "plasma" in text:
         return unique_sources(kde_kxkbrc_sources() + setxkbmap_sources() + ibus_xkb_sources())
     if "xfce" in text:
-        return unique_sources(xfce_keyboard_layout_sources() + setxkbmap_sources())
+        return unique_sources(xfce_xkb_plugin_sources() + xfce_keyboard_layout_sources()
+                              + setxkbmap_sources() + gnome_sources() + ibus_xkb_sources())
     if "mate" in text:
-        return unique_sources(gnome_sources() + ibus_xkb_sources() + setxkbmap_sources())
+        return unique_sources(mate_keyboard_sources() + libgnomekbd_keyboard_sources()
+                              + gnome_sources() + ibus_xkb_sources() + setxkbmap_sources())
     if "cinnamon" in text:
-        return unique_sources(gnome_sources() + ibus_xkb_sources() + setxkbmap_sources())
+        return unique_sources(gnome_sources() + libgnomekbd_keyboard_sources()
+                              + ibus_xkb_sources() + setxkbmap_sources())
     if "lxqt" in text:
         return unique_sources(lxqt_session_sources() + setxkbmap_sources() + ibus_xkb_sources())
     # GNOME Wayland must avoid setxkbmap as a source of truth.
     if "gnome" in text and session == "wayland":
         return unique_sources(gnome_sources())
-    if "gnome" in text:
-        return unique_sources(gnome_sources() + setxkbmap_sources())
     return unique_sources(gnome_sources() + setxkbmap_sources())
 
-def current_desktop_text():
-    return " ".join([os.environ.get("XDG_CURRENT_DESKTOP", ""),os.environ.get("DESKTOP_SESSION", ""),os.environ.get("XDG_SESSION_DESKTOP", "")]).lower()
-
-def current_session_type():
-    return os.environ.get("XDG_SESSION_TYPE", "").lower()
 
 def current_sources():
     return sources_for_desktop(current_desktop_text(), current_session_type())

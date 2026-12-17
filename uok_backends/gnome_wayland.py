@@ -63,24 +63,10 @@ def activate_source(source_type, source_id):
     return ActivationResult.fail("GNOME did not confirm the requested source", source_id)
 
 
-def current_index():
-    from .system_xkb_install import strict_gnome_sources
-    sources = strict_gnome_sources()
-    source = current_source()
-    return sources.index(source) if sources is not None and source in sources else None
 
 
-def set_current_index(index):
-    """Compatibility for old internal callers; resolve the exact configured ID."""
-    from .system_xkb_install import strict_gnome_sources
-    sources = strict_gnome_sources()
-    if sources is None or not isinstance(index, int) or not 0 <= index < len(sources):
-        return False
-    return activate_source(*sources[index]).ok
 
 
-def verify_index(index):
-    return current_index() == index
 
 
 def _shortcut_call(method, *args):

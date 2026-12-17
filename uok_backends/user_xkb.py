@@ -203,14 +203,6 @@ def _probe_aux(root, create=False):
     }
 
 
-def _verify_probe_aux(aux, registered):
-    for path, expected in aux.items():
-        current = read_file(path)
-        if registered:
-            if current != expected:
-                raise PublicationError(f"Probe auxiliary file changed or missing: {path}")
-        elif current is not None:
-            raise PublicationError(f"Existing auxiliary file is not owned by this probe: {path}")
 
 
 def _compile_probe(stage=None):

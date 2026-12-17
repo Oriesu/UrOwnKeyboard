@@ -16,7 +16,7 @@
 | `uok_backends/profile_store.py` | Identificadores, creación con publicación, persistencia y duplicados de perfiles |
 | `uok_backends/system_sources.py` | Fuentes de escritorio GNOME, KDE, XFCE, LXQt e IBus |
 | `uok_backends/system_xkb_install.py` | Verificación de registros XKB existentes y fuentes GNOME Wayland |
-| `uok_backends/gnome_wayland.py`, `overrides.py` | Selección GNOME Wayland e integración con el indicador |
+| `uok_backends/gnome_wayland.py` | Selección GNOME Wayland e integración con el indicador |
 | `uok_backends/{kde,xfce,mate,cinnamon,lxqt}.py` | Adaptadores X11 y apertura de ajustes nativos |
 | `gnome-extension/` | Puente opcional para procesar solicitudes de fuente, sin modificar indicadores |
 | `install.sh`, `uninstall.sh`, `make-release.sh` | Instalación, desinstalación y empaquetado |

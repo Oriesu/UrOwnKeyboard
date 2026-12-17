@@ -13,7 +13,6 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from contextlib import contextmanager
 
 from . import ctrl_shortcuts, physical_keys
 

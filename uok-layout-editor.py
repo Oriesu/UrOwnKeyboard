@@ -3,13 +3,7 @@ for _var in ("LD_LIBRARY_PATH","LD_PRELOAD","GTK_PATH","GIO_EXTRA_MODULES","GI_T
     if "/snap/" in os.environ.get(_var, ""):
         os.environ.pop(_var, None)
 
-def _sanitize_snap_gtk_environment():
-    for name in ("LD_LIBRARY_PATH","LD_PRELOAD","GTK_PATH","GIO_EXTRA_MODULES","GI_TYPELIB_PATH"):
-        value = os.environ.get(name, "")
-        if "/snap/" in value:
-            os.environ.pop(name, None)
 
-_sanitize_snap_gtk_environment()
 import re
 import ctypes
 import json
@@ -21,10 +15,10 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk
 from uok_xkb_symbols import keysym_to_text, text_to_keysym, validate_keysym_text, SPECIAL_KEYSYMS
-from uok_xkb_sources import load_xkb_sources, source_id_to_include, layout_label
-from uok_backends.session import desktop_text, is_gnome_wayland
+from uok_xkb_sources import load_xkb_sources
+from uok_backends.source_utils import source_id_to_include, include_to_source_id, run
+from uok_backends.session import is_gnome_wayland
 from uok_backends import profile_store, profile_inventory, user_xkb, shortcut_editor, physical_keys
-from uok_xkb_sources import include_to_source_id
 from uok_backends import layout_preview, keyboard_zoom, keyboard_view, gnome_wayland
 
 HOME = Path.home()
@@ -32,129 +26,12 @@ CONFIG = HOME / ".config" / "teclado-indicador"
 CURRENT_PROFILE = CONFIG / "current-profile.json"
 USER_XKB = HOME / ".xkb" / "symbols"
 
-def uok_editor_mate_layouts_from_gsettings():
-    desktop = desktop_text()
-    if "mate" not in desktop:
-        return []
-    try:
-        result = subprocess.run(["gsettings","get","org.mate.peripherals-keyboard-xkb.kbd","layouts"],text=True,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
-    except Exception:
-        return []
-    if result.returncode != 0:
-        return []
-    raw_layouts = re.findall(r"'([^']+)'", result.stdout.strip())
-    rows = []
-
-    for raw in raw_layouts:
-        raw = (raw or "").strip()
-        if not raw:
-            continue
-        if "+" in raw:
-            layout, variant = raw.split("+", 1)
-        elif "(" in raw and raw.endswith(")"):
-            layout, variant = raw[:-1].split("(", 1)
-        else:
-            layout, variant = raw, ""
-        layout = layout.strip()
-        variant = variant.strip()
-        if not layout:
-            continue
-        include = layout if not variant else f"{layout}({variant})"
-        source_id = layout if not variant else f"{layout}+{variant}"
-        label = layout_label(layout, variant)
-        rows.append({"section":"Añadidas del sistema","kind":"system-other","id":f"mate-gsettings:{source_id}","source_id":source_id,"include":include,
-            "label":label,"description":"Distribución añadida en los ajustes de MATE","xkb_file":""})
-    return rows
-
-def uok_editor_merge_mate_gsettings_layouts(source_items):
-    rows = uok_editor_mate_layouts_from_gsettings()
-    if not rows:
-        return source_items
-    seen = set()
-    merged = []
-    for row in rows:
-        key = row.get("source_id") or row.get("include") or row.get("id")
-        if key in seen:
-            continue
-        seen.add(key)
-        merged.append(row)
-    for item in source_items:
-        key = item.get("source_id") or item.get("include") or item.get("id")
-        if key in seen and item.get("section") != "UOK":
-            continue
-        merged.append(item)
-    return merged
 
 LEVEL_NAMES = ["Normal","Shift","AltGr","AltGr + Shift"]
 
 def layout_rows(positions, geometry="iso"):
     return physical_keys.layout_rows(positions, geometry)
 
-
-def uok_editor_is_mate_desktop():
-    return "mate" in desktop_text()
-
-def uok_editor_run_cmd(args):
-    import subprocess
-    return subprocess.run(args, text=True, capture_output=True)
-
-def uok_editor_mate_system_sources():
-    if not uok_editor_is_mate_desktop():
-        return []
-    out = []
-    seen = set()
-    # 1) XKB activo/configurado en la sesión.
-    result = uok_editor_run_cmd(["setxkbmap", "-query"])
-    if result.returncode == 0:
-        layout_line = ""
-        variant_line = ""
-        for line in result.stdout.splitlines():
-            line = line.strip()
-            if line.startswith("layout:"):
-                layout_line = line.split(":", 1)[1].strip()
-            elif line.startswith("variant:"):
-                variant_line = line.split(":", 1)[1].strip()
-        layouts = [x.strip() for x in layout_line.split(",") if x.strip()]
-        variants = [x.strip() for x in variant_line.split(",")] if variant_line else []
-        while len(variants) < len(layouts):
-            variants.append("")
-        for layout, variant in zip(layouts, variants):
-            sid = layout if not variant else f"{layout}+{variant}"
-            if sid in seen:
-                continue
-            seen.add(sid)
-            out.append({"kind":"system-xkb","id":sid,"label":layout_label(layout, variant),"layout":layout,"variant":variant})
-    # 2) IBus configurado, no todos los motores instalados.
-    result = uok_editor_run_cmd(["gsettings","get","org.freedesktop.ibus.general","preload-engines"])
-    if result.returncode == 0:
-        engine_ids = re.findall(r"'([^']+)'", result.stdout.strip())
-        for engine_id in engine_ids:
-            if not engine_id.startswith("xkb:"):
-                continue
-            parts = engine_id.split(":")
-            layout = parts[1] if len(parts) > 1 else ""
-            variant = parts[2] if len(parts) > 2 else ""
-            if not layout:
-                continue
-            sid = layout if not variant else f"{layout}+{variant}"
-            if sid in seen:
-                continue
-            seen.add(sid)
-            out.append({"kind":"system-ibus","id":engine_id,"label":layout_label(layout,variant),"layout":layout,"variant":variant})
-    return out
-
-def uok_editor_system_source_rows():
-    return [{"id": source["id"],"label":source["label"],"display":f'{source["label"]} — sistema',"kind":source["kind"]}
-        for source in uok_editor_mate_system_sources()]
-
-
-
-
-def run(cmd):
-    try:
-        return subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    except FileNotFoundError as e:
-        return subprocess.CompletedProcess(cmd, 127, "", str(e))
 
 def load_current_profile():
     if is_gnome_wayland():
@@ -175,12 +52,6 @@ def load_current_profile():
     except (OSError, ValueError):
         return None
 
-def parse_include_name(include_name):
-    include_name = (include_name or "").strip()
-    m = re.fullmatch(r"([^()]+)\(([^()]+)\)", include_name)
-    if m:
-        return m.group(1), m.group(2)
-    return include_name, ""
 
 def x11_active_group_index():
     display_name = os.environ.get("DISPLAY")
@@ -467,34 +338,6 @@ class CaptureKeyDialog(Gtk.Dialog):
         return True
 
 
-
-
-
-def uok_editor_append_mate_system_sources(source_items):
-    if not uok_editor_is_mate_desktop():
-        return source_items
-    if not isinstance(source_items, list):
-        return source_items
-    rows = uok_editor_system_source_rows()
-    if not rows:
-        return source_items
-    added = []
-    for row in rows:
-        layout_id = row.get("id", "")
-        label = row.get("label") or layout_id
-        if not layout_id:
-            continue
-        added.append({
-            "section":"Añadidas del sistema","kind":"system-other","id":f"mate-system:{layout_id}","source_id":layout_id,"include":layout_id,
-            "label":label,"description":"Distribución del sistema añadida","xkb_file":""})
-    # Quitar versiones anteriores de esta misma sección para no duplicar.
-    cleaned = []
-    for item in source_items:
-        if isinstance(item, dict) and item.get("section") == "Añadidas del sistema":
-            continue
-        cleaned.append(item)
-    return added + cleaned
-
 class UokLayoutEditor(Gtk.Window):
     def __init__(self):
         super().__init__(title="UrOwnKeyboard - Editor visual")
@@ -535,9 +378,7 @@ class UokLayoutEditor(Gtk.Window):
         root_paned.set_vexpand(True)
         self.add(root_paned)
         self.root_paned = root_paned
-        self.source_items = load_xkb_sources(CURRENT_PROFILE, CONFIG / "profiles")
-        self.source_items = uok_editor_merge_mate_gsettings_layouts(self.source_items)
-        self.source_items = uok_editor_append_mate_system_sources(self.source_items)
+        self.source_items = load_xkb_sources(CONFIG / "profiles")
         sidebar = self.build_sources_sidebar()
         sidebar.set_hexpand(True)
         sidebar.set_vexpand(True)
@@ -739,10 +580,6 @@ class UokLayoutEditor(Gtk.Window):
         return row
 
     def rebuild_sources_list(self):
-        try:
-            self.source_items = uok_editor_merge_mate_gsettings_layouts(self.source_items)
-        except Exception:
-            pass
         profiles = profile_store.load_profiles()
         native = [("xkb", i["source_id"]) for i in self.source_items if i.get("section") != "UOK"]
         _, grouped = profile_inventory.grouped_sources(native, profiles)
@@ -1236,7 +1073,7 @@ class UokLayoutEditor(Gtk.Window):
         self.saved_changes = {code: list(values) for code, values in self.changes.items()}
         if panel:
             panel.original = shortcut_editor.b.decode(panel.data)
-        self.source_items = load_xkb_sources(CURRENT_PROFILE, CONFIG / "profiles")
+        self.source_items = load_xkb_sources(CONFIG / "profiles")
         self.sources_search.set_text("")
         self.rebuild_sources_list()
         self.select_source(created)

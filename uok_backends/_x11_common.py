@@ -1,13 +1,9 @@
 import json
 import subprocess
 
-from uok_backends.session import desktop_text
 from uok_backends import system_sources
 
 
-def desktop_contains(*needles):
-    text = desktop_text()
-    return any(needle in text for needle in needles)
 
 
 def popen_first(app, candidates, error_message=None):

@@ -152,8 +152,6 @@ class GtkGeometryTests(unittest.TestCase):
             for obj, name, value in [
                 (editor, "current_symbols_text", text), (editor, "xkb_include_from_current", "es"),
                 (editor, "load_xkb_sources", [native, owned, duplicate]),
-                (editor, "uok_editor_mate_layouts_from_gsettings", []),
-                (editor, "uok_editor_append_mate_system_sources", [native, owned, duplicate]),
                 (physical_keys, "hardware_inventory", (hardware,)),
                 (physical_keys, "session_keycodes", physical_keys.parse_keycodes(text)),
                 (profile_store, "load_profiles", [profile]),

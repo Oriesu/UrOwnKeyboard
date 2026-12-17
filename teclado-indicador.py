@@ -3,7 +3,6 @@ for _var in ("LD_LIBRARY_PATH","LD_PRELOAD","GTK_PATH","GIO_EXTRA_MODULES","GI_T
     if "/snap/" in os.environ.get(_var, ""):
         os.environ.pop(_var, None)
 import json
-import re
 import shlex
 import subprocess
 import sys
@@ -16,7 +15,6 @@ from gi.repository import AyatanaAppIndicator3 as AppIndicator3
 from uok_backends import system_sources, profile_inventory, gnome_wayland
 from uok_backends.session import is_gnome_wayland
 from uok_backends import x11 as uok_x11_backend
-from uok_backends.profile_store import safe_id, unique_layout_id
 
 HOME = Path.home()
 CONFIG = HOME / ".config" / "teclado-indicador"
@@ -397,12 +395,6 @@ def reiniciar_indicador():
     # que añadir/borrar una configuración cierra el programa.
     if not refrescar_menu_indicador():
         notify("UrOwnKeyboard", "No se pudo refrescar el menú; abre el indicador de nuevo si la lista no cambia.")
-try:
-    __uok_mate_base_abrir_ajustes_teclado = abrir_ajustes_teclado
-except Exception:
-
-    def __uok_mate_base_abrir_ajustes_teclado(_item=None):
-        notify("UrOwnKeyboard", "No se pudo abrir la configuración de teclado del sistema.")
 indicator = AppIndicator3.Indicator.new("teclado-custom","input-keyboard",AppIndicator3.IndicatorCategory.APPLICATION_STATUS)
 indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)
 indicator.set_title("Keyboard")
@@ -469,11 +461,6 @@ try:
     uok_install_kde_backend(__import__(__name__))
 except Exception as exc:
     print(f'UOK KDE backend disabled: {exc}')
-try:
-    from uok_backends.overrides import install as uok_install_backend_overrides
-    uok_install_backend_overrides(__import__(__name__))
-except Exception as exc:
-    print(f'UOK backend overrides disabled: {exc}')
 if os.environ.get("UOK_INDICATOR_RESTART") != "1":
     sincronizar_estado_al_arrancar()
 uok_main_menu = crear_menu()
