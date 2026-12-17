@@ -93,8 +93,9 @@ export class ShortcutRuntime {
         };
         const currentPlan = () => {
             const source = sources.currentSource;
-            return source?.type === 'xkb' && manager._current?.id === source.id
-                ? state.plans.get(source.id) : null;
+            const id = source?.xkbId ?? source?.id;
+            return id && manager._current?.id === id
+                ? state.plans.get(id) : null;
         };
         state.reconcile = () => {
             if (!state.enabled || state.failed || state.nativePending ||

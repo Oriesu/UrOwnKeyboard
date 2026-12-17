@@ -83,6 +83,10 @@ def activate_gnome_source_id(source_id):
     sources = strict_gnome_sources()
     if sources is None or ("xkb", source_id) not in sources:
         return ActivationResult.fail("La fuente XKB no está añadida en GNOME.", source_id)
+    current = gnome_wayland.current_source()
+    if current and current[0] == "ibus":
+        from . import ime
+        return ime.change_layout(source_id)
     return gnome_wayland.activate_source("xkb", source_id)
 
 

@@ -3,7 +3,10 @@ import threading
 import unicodedata
 import gi
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk, GLib
+from gi.repository import Gtk, GLib, Gdk, Gio
+import hashlib
+import shlex
+from pathlib import Path
 from . import ime, ime_packages as packages, composition as c, composition_native as native
 
 
@@ -24,6 +27,96 @@ def _search_text(row):
                        if english in row.language.casefold())
     return _normalized(" ".join((row.language, aliases, row.label, row.engine, row.package)))
 
+
+
+def _shortcut_settings(engine):
+    if not ime.valid_engine(engine):
+        raise ime.IMEError("Motor no válido.")
+    path = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/uok-ime-" + hashlib.sha256(engine.encode()).hexdigest()[:24] + "/"
+    registry = Gio.Settings.new("org.gnome.settings-daemon.plugins.media-keys")
+    settings = Gio.Settings.new_with_path("org.gnome.settings-daemon.plugins.media-keys.custom-keybinding", path)
+    return registry, settings, path
+
+
+def _set_shortcut(engine, accelerator):
+    """Use GNOME's native accelerator service, not a UOK input listener."""
+    registry, settings, path = _shortcut_settings(engine)
+    paths = registry.get_strv("custom-keybindings")
+    command = shlex.join([str(Path(__file__).resolve().parent.parent / "uok"), "ime", "toggle", engine])
+    if path in paths and settings.get_string("command") != command:
+        raise ime.IMEError("El atajo existente no pertenece a esta instalación de UOK.")
+    if not accelerator:
+        if path in paths and not registry.set_strv("custom-keybindings", [p for p in paths if p != path]):
+            raise ime.IMEError("GNOME no permitió quitar el atajo.")
+        return
+    key, modifiers = Gtk.accelerator_parse(accelerator)
+    if not Gtk.accelerator_valid(key, modifiers) or not modifiers & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK | Gdk.ModifierType.SUPER_MASK):
+        raise ime.IMEError("Utiliza Ctrl, Alt o Super junto con otra tecla.")
+    # Check the other custom bindings and native GNOME keybinding schemas.
+    def same(value):
+        return Gtk.accelerator_parse(value) == (key, modifiers)
+    for other in paths:
+        if other == path:
+            continue
+        entry = Gio.Settings.new_with_path("org.gnome.settings-daemon.plugins.media-keys.custom-keybinding", other)
+        if same(entry.get_string("binding")):
+            raise ime.IMEError("El atajo ya está asignado en GNOME.")
+    source = Gio.SettingsSchemaSource.get_default()
+    for name in ("org.gnome.desktop.wm.keybindings", "org.gnome.shell.keybindings", "org.gnome.settings-daemon.plugins.media-keys"):
+        schema = source.lookup(name, True)
+        if not schema:
+            continue
+        group = Gio.Settings.new(name)
+        for setting in schema.list_keys():
+            value = group.get_value(setting)
+            if value.get_type_string() in ("s", "as"):
+                items = value.unpack()
+                if isinstance(items, str):
+                    items = [items]
+                if any(same(item) for item in items if item.startswith("<")):
+                    raise ime.IMEError("El atajo ya está asignado en GNOME: " + setting)
+    previous = {name: settings.get_string(name) for name in ("name", "command", "binding")}
+    try:
+        for name, value in (("name", "UOK · " + engine), ("command", command), ("binding", accelerator)):
+            if not settings.set_string(name, value):
+                raise ime.IMEError("GNOME no permitió guardar el atajo.")
+        if path not in paths and not registry.set_strv("custom-keybindings", paths + [path]):
+            raise ime.IMEError("GNOME no permitió registrar el atajo.")
+    except ime.IMEError:
+        for name, value in previous.items():
+            settings.set_string(name, value)
+        raise
+
+
+def _edit_shortcut(parent, engine):
+    registry, settings, path = _shortcut_settings(engine)
+    existing = settings.get_string("binding") if path in registry.get_strv("custom-keybindings") else ""
+    dialog = Gtk.Dialog(title="Atajo de activación y desactivación", transient_for=parent, modal=True)
+    dialog.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+    dialog.add_button("Quitar asignación", Gtk.ResponseType.REJECT)
+    dialog.add_button("Guardar", Gtk.ResponseType.OK)
+    area = dialog.get_content_area()
+    area.set_spacing(8)
+    area.set_border_width(12)
+    area.pack_start(Gtk.Label(label="Pulsa la combinación para alternar este método con la escritura normal.", wrap=True), False, False, 0)
+    entry = Gtk.Entry(editable=False, text=Gtk.accelerator_get_label(*Gtk.accelerator_parse(existing)) if existing else "Sin asignar")
+    area.pack_start(entry, False, False, 0)
+    selected = [existing]
+    def capture(_, event):
+        mods = event.state & Gtk.accelerator_get_default_mod_mask()
+        if Gtk.accelerator_valid(event.keyval, mods):
+            selected[0] = Gtk.accelerator_name(event.keyval, mods)
+            entry.set_text(Gtk.accelerator_get_label(event.keyval, mods))
+        return True
+    entry.connect("key-press-event", capture)
+    dialog.show_all()
+    entry.grab_focus()
+    response = dialog.run()
+    dialog.destroy()
+    if response in (Gtk.ResponseType.OK, Gtk.ResponseType.REJECT):
+        _set_shortcut(engine, selected[0] if response == Gtk.ResponseType.OK else "")
+        return True
+    return False
 
 def show(parent=None):
     dialog = Gtk.Dialog(title="Métodos de entrada (IME)", transient_for=parent, modal=True)
@@ -51,6 +144,8 @@ def show(parent=None):
         button = Gtk.Button(label=label)
         controls.pack_start(button, False, False, 0)
         buttons[operation] = button
+    shortcut_button = Gtk.Button(label="Atajo…")
+    controls.pack_start(shortcut_button, False, False, 0)
     refresh_button = Gtk.Button(label="Actualizar")
     controls.pack_end(refresh_button, False, False, 0)
     custom_button = Gtk.Button(label="Métodos personalizados…")
@@ -65,14 +160,52 @@ def show(parent=None):
     box.pack_start(active_label, False, False, 0)
     status = Gtk.Label(xalign=0, wrap=True)
     box.pack_start(status, False, False, 0)
-    box.pack_start(Gtk.Label(label="Comprobación de escritura", xalign=0), False, False, 0)
+    test_controls = Gtk.Box(spacing=8)
+    test_controls.pack_start(Gtk.Label(label="Comprobación de escritura", xalign=0), True, True, 0)
+    modes_button = Gtk.Button(label="Modo de escritura…")
+    test_controls.pack_end(modes_button, False, False, 0)
+    box.pack_start(test_controls, False, False, 0)
     test = Gtk.Entry(placeholder_text="Escribe aquí para probar el método activo…")
     box.pack_start(test, False, False, 0)
     inventory = []
     current = None
+    real_engine = None
     busy = False
     supported = ime.is_gnome_wayland()
     can_packages = packages.package_actions_available()
+
+    def select_mode(*_):
+        if not current or current[0] != "ibus":
+            return
+        engine = current[1]
+        rows = ime.bridge.ime_properties(engine)
+        if not rows:
+            status.set_text("No se han recibido modos de escritura de IBus. Utiliza el selector nativo "
+                            "de GNOME o actualiza UOK y vuelve a iniciar sesión.")
+            return
+        chooser = Gtk.Dialog(title="Modo de escritura", transient_for=dialog, modal=True)
+        chooser.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+        chooser.add_button("Aplicar", Gtk.ResponseType.OK)
+        area = chooser.get_content_area()
+        area.set_border_width(12)
+        combo = Gtk.ComboBoxText()
+        for index, row in enumerate(rows):
+            combo.append(str(index), ("✓ " if row["checked"] else "") + row["label"])
+        combo.set_active(0)
+        area.pack_start(combo, False, False, 0)
+        chooser.show_all()
+        accepted = chooser.run() == Gtk.ResponseType.OK
+        index = combo.get_active()
+        chooser.destroy()
+        if accepted and index >= 0:
+            row = rows[index]
+            if ime.bridge.set_ime_property(engine, row["key"]):
+                status.set_text("Cambio de modo solicitado a IBus. Comprueba la escritura.")
+            else:
+                status.set_text("IBus no aceptó el cambio de modo.")
+        test.grab_focus()
+
+    modes_button.connect("clicked", select_mode)
 
     def selected():
         store, it = view.get_selection().get_selected()
@@ -96,9 +229,11 @@ def show(parent=None):
         buttons["install"].set_label("Publicar" if row and row.custom else "Instalar")
         buttons["uninstall"].set_label("Retirar publicación" if row and row.custom else "Desinstalar")
         buttons["activate"].set_sensitive(bool(not busy and supported and current and row and
-                                                (row.ready or can_refresh(row)) and current != ("ibus", row.engine)))
+                                                (row.ready or can_refresh(row)) and (current != ("ibus", row.engine) or real_engine != row.engine)))
         # Always allow returning to normal typing, irrespective of selection.
         buttons["deactivate"].set_sensitive(bool(not busy and supported and current and current[0] == "ibus"))
+        modes_button.set_sensitive(bool(not busy and current and current[0] == "ibus" and real_engine == current[1]))
+        shortcut_button.set_sensitive(bool(not busy and supported and row and row.engine and row.ready))
         refresh_button.set_sensitive(not busy)
         custom_button.set_sensitive(not busy)
         close.set_sensitive(not busy)
@@ -114,7 +249,7 @@ def show(parent=None):
             if not all(word in text for word in query):
                 continue
             if row.engine and current == ("ibus", row.engine):
-                state = "Activo"
+                state = "Activo" if real_engine == row.engine else "Seleccionado · IBus no confirmado"
             elif row.custom:
                 state = "Publicado" if row.ready else "Publicado · pendiente de IBus o cambios" if row.published else "Diccionario local"
             elif row.installed:
@@ -135,7 +270,8 @@ def show(parent=None):
         if current and current[0] == "xkb":
             active_label.set_text("Escritura normal · " + current[1])
         elif current and current[0] == "ibus":
-            active_label.set_text("Método activo · " + current[1])
+            active_label.set_text(("Método activo · " if real_engine == current[1] else
+                                   "Fuente seleccionada · IBus no confirmado · ") + current[1])
         else:
             active_label.set_text("Fuente activa no verificada")
         sensitivity()
@@ -153,10 +289,11 @@ def show(parent=None):
                 result = packages.catalog()
             except (ime.IMEError, OSError, ValueError, c.PublicationError) as exc:
                 result = ([], str(exc), None)
-            GLib.idle_add(loaded, result)
+            GLib.idle_add(loaded, result, ime.current_engine() if result[2] and result[2][0] == "ibus" else None)
 
-        def loaded(result):
-            nonlocal inventory, current, busy
+        def loaded(result, engine):
+            nonlocal inventory, current, busy, real_engine
+            real_engine = engine
             previous = selected()
             keep = (previous.engine, previous.package) if previous else ("", "", "")
             inventory, warning, current = result
@@ -238,10 +375,11 @@ def show(parent=None):
                 state = packages.catalog()
             except (ime.IMEError, OSError, ValueError, c.PublicationError) as exc:
                 state = ([], str(exc), None)
-            GLib.idle_add(finished, state, detail)
+            GLib.idle_add(finished, state, detail, ime.current_engine() if state[2] and state[2][0] == "ibus" else None)
 
-        def finished(state, detail):
-            nonlocal inventory, current, busy
+        def finished(state, detail, engine):
+            nonlocal inventory, current, busy, real_engine
+            real_engine = engine
             previous = selected()
             keep = (previous.engine, previous.package) if previous else ("", "", "")
             inventory, warning, current = state
@@ -256,14 +394,26 @@ def show(parent=None):
 
     # Update active status after an external GNOME switch without changing the catalog.
     def check_current():
-        nonlocal current
+        nonlocal current, real_engine
         if not busy and supported:
             observed = ime.bridge.current_source()
             if observed != current:
                 current = observed
+                real_engine = ime.current_engine() if current and current[0] == "ibus" else None
                 filter_rows()
         return True
 
+    def edit_shortcut(*_):
+        row = selected()
+        if not row or not row.engine:
+            return
+        try:
+            if _edit_shortcut(dialog, row.engine):
+                status.set_text("Atajo de conmutación actualizado en GNOME.")
+        except (ime.IMEError, GLib.Error, ValueError) as exc:
+            status.set_text(str(exc))
+
+    shortcut_button.connect("clicked", edit_shortcut)
     for operation, button in buttons.items():
         button.connect("clicked", perform, operation)
     view.get_selection().connect("changed", sensitivity)

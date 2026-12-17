@@ -63,6 +63,19 @@ def installed_engines():
 
 
 
+def current_engine():
+    """Read the real IBus engine without changing the session."""
+    try:
+        result = subprocess.run(["ibus", "engine"], text=True, capture_output=True,
+                                timeout=2, env={**os.environ, "LC_ALL": "C"})
+        value = result.stdout.strip()
+        if result.returncode == 0 and _ID.fullmatch(value):
+            return value
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
 def refresh_registry(expected=None):
     """Explicit, user-session-only native refresh; never kill or launch a daemon."""
     if not is_gnome_wayland():
@@ -190,10 +203,27 @@ def activate(engine):
         _remember_normal(current)
     if target not in before:
         add(engine)
-    result = bridge.activate_source(*target)
+    base = current if current[0] == "xkb" else _last_normal(before)
+    if current[0] == "ibus":
+        actual = ("xkb", bridge.ime_layout())
+        if actual in before:
+            base = actual
+    if not base:
+        raise IMEError("No hay distribución XKB normal que conservar.")
+    result = bridge.activate_ime(engine, base[1])
     if not result.ok:
         raise IMEError(result.message + (": " + result.details if result.details else ""))
-    return result
+    for attempt in range(12):
+        observed = current_engine()
+        if observed == engine:
+            _remember_engine(engine)
+            return ActivationResult.ok_result("Motor IBus confirmado: " + engine
+                                             + ". Comprueba su modo de escritura.")
+        if attempt < 11:
+            time.sleep(.2)
+    raise IMEError("GNOME seleccionó " + engine + ", pero IBus informa: "
+                   + (observed or "motor no verificable")
+                   + ". Prueba otra vez o cierra sesión y vuelve a entrar.")
 
 
 def deactivate():
@@ -206,7 +236,10 @@ def deactivate():
         raise IMEError("No se pudo verificar la fuente activa.")
     if current[0] == "xkb":
         return ActivationResult.ok_result("Escritura normal ya activa.")
-    target = _last_normal(sources)
+    _remember_engine(current[1])
+    target = ("xkb", bridge.ime_layout())
+    if target not in sources:
+        target = _last_normal(sources)
     if not target:
         raise IMEError("Añade una distribución XKB antes de desactivar el método de entrada.")
     result = bridge.activate_source(*target)
@@ -262,3 +295,57 @@ def add(engine):
 
 def remove(engine):
     return _change(engine, False)
+
+
+def _engine_path():
+    return _normal_state_path().with_name("ime-last-engine.json")
+
+
+def _remember_engine(engine):
+    from . import user_xkb
+    path = _engine_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        user_xkb.atomic_write(path, json.dumps(engine).encode())
+    except (OSError, PublicationError):
+        pass
+
+
+def last_engine():
+    try:
+        from . import user_xkb
+        engine = json.loads(user_xkb.read_file(_engine_path()) or "null")
+        return engine if valid_engine(engine) else None
+    except (OSError, ValueError, PublicationError):
+        return None
+
+
+def toggle(engine=None):
+    current = bridge.current_source()
+    if not current:
+        raise IMEError("No se pudo verificar la fuente activa.")
+    if current[0] == "ibus" and (engine is None or current[1] == engine):
+        _remember_engine(current[1])
+        return deactivate()
+    engine = engine or last_engine()
+    if not engine:
+        raise IMEError("Selecciona primero un método de entrada en el gestor IME.")
+    return activate(engine)
+
+
+def change_layout(layout):
+    """Change the XKB base without turning off the active composition engine."""
+    before = system.strict_gnome_sources()
+    current = bridge.current_source()
+    if before is None or ("xkb", layout) not in before or current not in before:
+        return ActivationResult.fail("No se pudo verificar el cambio de distribución.")
+    if current[0] != "ibus":
+        return bridge.activate_source("xkb", layout)
+    result = bridge.activate_ime(current[1], layout)
+    if not result.ok:
+        return result
+    try:
+        _remember_normal(("xkb", layout))
+    except IMEError as exc:
+        return ActivationResult.fail(str(exc))
+    return result

@@ -139,7 +139,8 @@ def activar_gnome_source(index, source_type, source_id):
                 return
             notify("Keyboard", label + " activated")
             return
-        result = gnome_wayland.activate_source(source_type, source_id)
+        from uok_backends import system_xkb_install
+        result = system_xkb_install.activate_gnome_source_id(source_id)
         if not result.ok:
             show_error("UrOwnKeyboard - GNOME", result.message + "\n" + result.details)
             return
@@ -192,7 +193,9 @@ def verify_uok_profile_applied(profile_id):
             sid = user_xkb.published_source_id(profile) if profile else None
         except (user_xkb.PublicationError, OSError):
             sid = None
-        ok = sid is not None and gnome_wayland.current_source() == ("xkb", sid)
+        current = gnome_wayland.current_source()
+        ok = sid is not None and (current == ("xkb", sid) or
+                                    bool(current and current[0] == "ibus" and gnome_wayland.ime_layout() == sid))
         return ok, "" if ok else "GNOME did not confirm this profile."
     # Los perfiles UOK se aplican con xkbcomp. En ese caso setxkbmap -query
     # puede seguir mostrando el layout base anterior, por ejemplo "es".
@@ -294,6 +297,23 @@ def crear_menu():
         [sys.executable, str(Path(__file__).resolve().with_name("uok-layout-editor.py")), "--ime"],
         start_new_session=True))
     menu.append(item_ime)
+    if is_gnome_wayland():
+        from uok_backends import ime
+        current = gnome_wayland.current_source()
+        active = bool(current and current[0] == "ibus")
+        last = current[1] if active else ime.last_engine()
+        toggle = Gtk.CheckMenuItem(label="IME · " + (last or "Sin seleccionar"))
+        toggle.set_active(active)
+        toggle.set_sensitive(bool(current and last))
+        def toggle_ime(_item):
+            try:
+                ime.toggle()
+            except ime.IMEError as exc:
+                show_error("UrOwnKeyboard — IME", str(exc))
+            finally:
+                GLib.idle_add(lambda: (refrescar_menu_indicador(), False)[1])
+        toggle.connect("toggled", toggle_ime)
+        menu.append(toggle)
     uok_reload_separator = Gtk.SeparatorMenuItem()
     menu.append(uok_reload_separator)
     item_refresh = Gtk.MenuItem(label="Reload list")
@@ -320,7 +340,8 @@ def _uok_menu_state_signature():
         )
     except Exception:
         prof_sig = ()
-    return (src_sig, prof_sig)
+    current = gnome_wayland.current_source() if is_gnome_wayland() else None
+    return (src_sig, prof_sig, current)
 
 _uok_last_menu_signature = None
 

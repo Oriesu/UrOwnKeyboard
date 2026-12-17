@@ -609,6 +609,8 @@ def cmd_ime(args):
             cmd_editor(argparse.Namespace(ime=True))
         elif args.operation == "deactivate":
             print(ime.deactivate().message)
+        elif args.operation == "toggle":
+            print(ime.toggle(args.engine).message)
         elif args.operation in ("install", "uninstall"):
             from uok_backends import ime_packages
             print(getattr(ime_packages, args.operation)(args.engine).message)
@@ -909,10 +911,12 @@ Command-specific help:
     p.set_defaults(func=cmd_editor)
     p = sub.add_parser("ime", help="Discover and manage native composition input methods")
     operations = p.add_subparsers(dest="operation", required=True)
-    for operation in ("list", "catalog", "add", "activate", "deactivate", "remove", "install", "uninstall", "refresh", "editor"):
+    for operation in ("list", "catalog", "add", "activate", "deactivate", "remove", "install", "uninstall", "refresh", "editor", "toggle"):
         command = operations.add_parser(operation)
         if operation in ("add", "activate", "remove", "install", "uninstall"):
             command.add_argument("engine", help="Exact IBus engine ID or package name (from uok ime catalog)")
+        if operation == "toggle":
+            command.add_argument("engine", nargs="?")
         command.set_defaults(func=cmd_ime)
     custom = operations.add_parser("custom", help="Manage local composition dictionaries")
     custom_operations = custom.add_subparsers(dest="custom_operation", required=True)

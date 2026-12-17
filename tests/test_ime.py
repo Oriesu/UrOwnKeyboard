@@ -30,6 +30,8 @@ class IMETests(unittest.TestCase):
         self.write = patch.object(ime.profile_removal, "_write_sources", side_effect=self.set_sources).start()
         self.installed = patch.object(ime, "installed_engines", return_value=ime.parse_engines(CATALOG)).start()
         self.remember = patch.object(ime, "_remember_normal").start()
+        patch.object(ime, "_remember_engine").start()
+        patch.object(bridge, "ime_layout", return_value=None).start()
 
     def set_sources(self, before, after):
         self.assertEqual(self.sources, before)
@@ -88,17 +90,26 @@ class IMETests(unittest.TestCase):
         self.assertEqual(self.sources, [("xkb", "es")])
 
     def test_activation_exact_type_and_id(self):
-        with patch.object(bridge, "activate_source", return_value=ActivationResult.ok_result()) as activate:
+        with patch.object(ime, "current_engine", return_value="mozc-jp"), \
+             patch.object(bridge, "activate_ime", return_value=ActivationResult.ok_result()) as activate:
             self.assertTrue(ime.activate("mozc-jp").ok)
-            activate.assert_called_once_with("ibus", "mozc-jp")
+            activate.assert_called_once_with("mozc-jp", "es")
         self.write.assert_not_called()
 
     def test_activate_automatically_adds_and_remembers_normal(self):
-        with patch.object(bridge, "activate_source", return_value=ActivationResult.ok_result()) as activate:
+        with patch.object(ime, "current_engine", return_value="libpinyin"), \
+             patch.object(bridge, "activate_ime", return_value=ActivationResult.ok_result()) as activate:
             self.assertTrue(ime.activate("libpinyin").ok)
         self.remember.assert_called_once_with(("xkb", "es"))
         self.assertIn(self.target, self.sources)
-        activate.assert_called_once_with(*self.target)
+        activate.assert_called_once_with("libpinyin", "es")
+
+    def test_shell_selection_without_engine_is_not_success(self):
+        with patch.object(ime, "current_engine", return_value="xkb:es::spa"), \
+             patch.object(ime.time, "sleep"), \
+             patch.object(bridge, "activate_ime", return_value=ActivationResult.ok_result()):
+            with self.assertRaisesRegex(ime.IMEError, "IBus informa"):
+                ime.activate("mozc-jp")
 
     def test_deactivate_restores_previous_xkb_without_removing_sources(self):
         self.current = self.sources[1]
@@ -108,6 +119,26 @@ class IMETests(unittest.TestCase):
             self.assertTrue(ime.deactivate().ok)
         activate.assert_called_once_with("xkb", "de")
         self.write.assert_not_called()
+
+    def test_change_layout_keeps_engine(self):
+        self.current = self.sources[1]
+        self.sources.append(("xkb", "de"))
+        with patch.object(bridge, "activate_ime", return_value=ActivationResult.ok_result()) as activate:
+            self.assertTrue(ime.change_layout("de").ok)
+        activate.assert_called_once_with("mozc-jp", "de")
+        self.remember.assert_called_once_with(("xkb", "de"))
+
+    def test_toggle_current_engine_returns_to_normal(self):
+        self.current = self.sources[1]
+        with patch.object(ime, "deactivate", return_value=ActivationResult.ok_result()) as deactivate:
+            self.assertTrue(ime.toggle("mozc-jp").ok)
+        deactivate.assert_called_once_with()
+
+    def test_toggle_normal_uses_last_method(self):
+        with patch.object(ime, "last_engine", return_value="mozc-jp"), \
+             patch.object(ime, "activate", return_value=ActivationResult.ok_result()) as activate:
+            self.assertTrue(ime.toggle().ok)
+        activate.assert_called_once_with("mozc-jp")
 
     def test_deactivate_when_normal_does_not_change_anything(self):
         with patch.object(bridge, "activate_source") as activate:

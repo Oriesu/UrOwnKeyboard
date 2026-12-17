@@ -70,6 +70,25 @@ o GNOME no confirman la recarga, cierra sesión y vuelve a entrar.
 También se puede seleccionar con `uok activate ibus:ID_DEL_MOTOR`. El gestor
 gráfico se abre desde el editor o indicador y contiene un campo de prueba.
 
+En GNOME Shell 50, UOK conserva la distribución XKB de escritura normal
+al activar un IME, y permite cambiarla mediante UOK sin desactivar el motor.
+El puente confirma el mapa solicitado y el motor IBus; la composición efectiva
+debe comprobarse en el campo de texto. «Modo de escritura…» ofrece las
+propiedades de selección publicadas por el motor (por ejemplo Hiragana).
+«Atajo…» asigna opcionalmente una combinación nativa de GNOME a cada motor,
+sin asignación por defecto y sin interceptar el teclado. No sustituye las
+combinaciones internas que controla cada motor. El indicador permite alternar
+el último método y volver a la distribución normal.
+
+```bash
+uok ime toggle anthy
+uok ime toggle
+```
+
+La integración de mapa y modos requiere el puente v8 y una nueva sesión de
+GNOME si el puente anterior sigue cargado. La verificación en sesión real
+sigue pendiente.
+
 ### Métodos personalizados
 
 Abre «Métodos personalizados…» en el gestor IME. Las reglas contienen

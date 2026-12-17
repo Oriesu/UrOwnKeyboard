@@ -177,3 +177,40 @@ def setup_shortcuts():
         return ActivationResult.ok_result("UOK bridge enabled. Log out and back in to load the updated shortcut backend.")
     except (OSError, subprocess.TimeoutExpired) as exc:
         return ActivationResult.fail("Cannot set up GNOME shortcuts", str(exc))
+
+
+def ime_properties(engine):
+    value = _shortcut_call("GetIMEProperties", engine)
+    if not isinstance(value, tuple) or len(value) != 1 or not isinstance(value[0], str):
+        return None
+    try:
+        rows = json.loads(value[0])
+    except ValueError:
+        return None
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict) and isinstance(row.get("key"), str)
+        and isinstance(row.get("label"), str) and row.get("type") in ("radio", "toggle")
+        and isinstance(row.get("checked"), bool) for row in rows
+    ):
+        return None
+    return rows
+
+
+def set_ime_property(engine, key):
+    return _shortcut_call("SetIMEProperty", engine, key) == (True,)
+
+
+def ime_layout():
+    value = _shortcut_call("GetIMELayout")
+    return value[0] if isinstance(value, tuple) and len(value) == 1 and isinstance(value[0], str) else None
+
+
+def activate_ime(engine, layout):
+    if _shortcut_call("ActivateIME", engine, layout) != (True,):
+        return ActivationResult.fail("No se pudo conservar el mapa XKB con el IME. Actualiza el puente GNOME 50 y vuelve a iniciar sesión.")
+    for attempt in range(10):
+        if current_source() == ("ibus", engine) and ime_layout() == layout:
+            return ActivationResult.ok_result("Fuente IME y distribución XKB confirmadas")
+        if attempt < 9:
+            time.sleep(.15)
+    return ActivationResult.fail("GNOME no confirmó el motor y mapa XKB solicitados.")
