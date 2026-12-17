@@ -105,7 +105,7 @@ class ManualShortcutsTests(unittest.TestCase):
         for reference, source in (
             ("original", ctrl_tests.SOURCE),
             ("qwerty", ctrl_tests.SOURCE),
-            ("qwerty", 'default xkb_symbols "basic" { include "de(neo)" };'),
+            ("de+neo", ctrl_tests.SOURCE),
         ):
             with self.subTest(reference=reference, source=source):
                 manual.build_publication(source, config(
@@ -116,6 +116,48 @@ class ManualShortcutsTests(unittest.TestCase):
             binding("KP7", ["ctrl"], "z"),
             binding("KP7", ["ctrl", "shift"], "z"),
             binding("AB04", ["alt"], "b")), "uok_check_keypad_shared")
+
+    def test_keypad_compiled_states_without_xkbcli(self):
+        import ctypes.util
+        import os
+        import tempfile
+        from pathlib import Path
+        import test_ctrl_shortcuts as ctrl_tests
+        if not ctypes.util.find_library("xkbcommon"):
+            self.skipTest("requires libxkbcommon")
+        for ref in ("original", "qwerty", "de+neo"):
+            for extra in (False, True):
+                with self.subTest(reference=ref, shared=extra):
+                    additions = [binding("AB04", ["alt"], "b")] if extra else []
+                    data = config(binding("KP7", ["ctrl"], "z"),
+                                  binding("KP7", ["ctrl", "shift"], "z"),
+                                  *additions, reference=ref)
+                    sid = "uok_test"
+                    symbols, manifest, _ = manual.build(ctrl_tests.SOURCE, data, False, sid=sid)
+                    types = manual.publication_types(data, sid, ctrl_tests.SOURCE)
+                    with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {"XKB_CONFIG_EXTRA_PATH": d}):
+                        root = Path(d)
+                        (root / "types").mkdir()
+                        (root / "symbols").mkdir()
+                        (root / "symbols" / sid).write_text(symbols)
+                        if types:
+                            (root / "types" / sid).write_bytes(types)
+                        def keymap(groups, typ):
+                            return ('xkb_keymap { xkb_keycodes { include "evdev+aliases(qwerty)" }; '
+                                    'xkb_types { include "complete' + typ + '" }; '
+                                    'xkb_compatibility { include "complete" }; '
+                                    'xkb_symbols { include "pc+' + groups + '+inet(evdev)" }; };').encode()
+                        groups = sid + "".join("+" + g["layout"] +
+                            ("(" + g["variant"] + ")" if g["variant"] else "") + ":" + str(i)
+                            for i, g in enumerate(manifest["groups"], 2)) + "+es:4"
+                        typ = "+" + sid + "(basic)" if types else ""
+                        with manual.xkb.Keymap(keymap(groups, typ)) as km, manual.xkb.Keymap(keymap(sid, "")) as original:
+                            manual.verify_original(km, original)
+                            manual.verify_keypad(km, data, manifest)
+                            if types:
+                                manual.verify_shared(km, data, manifest)
+                            if ref != "original":
+                                manual.verify_reference(km, data, manifest)
 
     def test_keypad_verification_checks_numlock(self):
         from unittest.mock import Mock
