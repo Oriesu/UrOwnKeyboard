@@ -136,6 +136,9 @@ def save(profile, data, profiles_dir, *, drafts=None, name=None, symbols=None,
         updated.pop("shortcuts", None)
     else:
         updated["shortcuts"] = model.normalize(data)
+    if updated.get("shortcuts") != old.get("shortcuts"):
+        from . import ime_shortcuts
+        ime_shortcuts.assert_no_ime_collision(updated.get("shortcuts"))
     if drafts is not None:
         if drafts:
             updated["shortcut_drafts"] = drafts

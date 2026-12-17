@@ -176,6 +176,8 @@ def create_published_profile(name, xkb_file, profiles_dir=PROFILES,
     metadata = profiles_dir / (layout_id + ".json")
     profile = {"type": "imported-profile", "id": layout_id, "name": name, "xkb_file": str(dest)}
     if shortcuts:
+        from . import ime_shortcuts
+        ime_shortcuts.assert_no_ime_collision(shortcuts)
         profile["shortcuts"] = shortcuts
     if drafts:
         profile["shortcut_drafts"] = drafts

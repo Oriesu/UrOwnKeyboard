@@ -86,8 +86,11 @@ explícitamente. El campo de prueba puede usar el módulo GTK3 IBus directo
 (solo en ese campo; por defecto cuando se detecta ibus-gtk3). El texto ya
 introducido no se transforma al activar el motor.
 «Atajo…» asigna opcionalmente una combinación nativa de GNOME a cada motor,
-sin asignación por defecto y sin interceptar el teclado. No sustituye las
-combinaciones internas que controla cada motor. El indicador permite alternar
+sin asignación por defecto y sin interceptar el teclado. Se rechazan conflictos
+con otros atajos nativos de GNOME (incluidos los de otros IME) y con las salidas
+lógicas de remapeos explícitos de perfiles UOK. Se comprueba también al guardar
+o crear un perfil con nuevos remapeos. No se pueden detectar todos los atajos
+privados de cada aplicación ni los borradores sin ejecución global. El indicador permite alternar
 el último método y volver a la distribución normal. En GNOME Shell 50 con
 el puente v9, el texto «Métodos de entrada» abre el gestor y el interruptor
 nativo situado a su derecha alterna el método sin abrirlo. Si el panel

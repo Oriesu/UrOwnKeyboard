@@ -48,3 +48,37 @@ class ShortcutDisplayTests(unittest.TestCase):
         self.gio.SettingsSchemaSource.get_default.return_value.lookup.return_value = True
         self.gtk.accelerator_valid.return_value = False
         self.assertEqual(self.read("anthy"), {})
+
+
+class ProfileCollisionTests(unittest.TestCase):
+    def setUp(self):
+        self.config = {"version": 1, "reference": "original", "bindings": [
+            {"trigger": {"key": "AC06", "modifiers": ["ctrl"]},
+             "action": {"type": "remap", "key": "z", "modifiers": ["ctrl"]}}
+        ]}
+        self.gtk = Mock()
+        self.gtk.accelerator_parse.side_effect = lambda value: {
+            "<Control>z": (122, 4), "<Primary>z": (122, 4),
+            "<Control>h": (104, 4), "<Control><Shift>z": (122, 5)
+        }.get(value, (0, 0))
+
+    def test_conflict_checks_logical_output_not_physical_qwerty_label(self):
+        self.assertEqual(shortcuts.remap_collision(self.config, "<Primary>z", self.gtk), "Ctrl+AC06")
+        self.assertIsNone(shortcuts.remap_collision(self.config, "<Control>h", self.gtk))
+        self.assertIsNone(shortcuts.remap_collision(self.config, "<Control><Shift>z", self.gtk))
+
+    def test_profile_save_checks_registered_ime_binding(self):
+        gio = Mock()
+        registry = gio.Settings.new.return_value
+        registry.get_strv.return_value = [shortcuts.shortcut_path("anthy")]
+        entry = gio.Settings.new_with_path.return_value
+        values = {"command": shortcuts.shortcut_command("anthy"), "binding": "<Primary>z"}
+        entry.get_string.side_effect = values.get
+        self.gtk.accelerator_get_label.return_value = "Ctrl+Z"
+        with self.assertRaisesRegex(ValueError, "IME anthy"):
+            shortcuts.assert_no_ime_collision(self.config, gio=gio, gtk=self.gtk)
+        values["binding"] = "<Control>h"
+        shortcuts.assert_no_ime_collision(self.config, gio=gio, gtk=self.gtk)
+        values["binding"] = "<Primary>z"
+        values["command"] = "foreign-program"
+        shortcuts.assert_no_ime_collision(self.config, gio=gio, gtk=self.gtk)

@@ -73,6 +73,15 @@ def _set_shortcut(engine, accelerator):
                     items = [items]
                 if any(same(item) for item in items if item.startswith("<")):
                     raise ime.IMEError("El atajo ya está asignado en GNOME: " + setting)
+    from . import profile_store
+    for profile in profile_store.load_profiles():
+        try:
+            collision = ime_shortcuts.remap_collision(profile.get("shortcuts"), accelerator, Gtk)
+        except ValueError:
+            continue  # Invalid profiles cannot establish a valid remap collision.
+        if collision:
+            raise ime.IMEError("El atajo coincide con una salida de atajo UOK en «"
+                               + profile.get("name", profile.get("id", "?")) + "»: " + collision)
     previous = {name: settings.get_string(name) for name in ("name", "command", "binding")}
     try:
         for name, value in (("name", "UOK · " + engine), ("command", command), ("binding", accelerator)):
@@ -133,7 +142,7 @@ def show(parent=None):
     # Columns: language, name, engine/package, state, stable row index, icon, name weight, shortcut.
     model = Gtk.ListStore(str, str, str, str, int, str, int, str)
     view = Gtk.TreeView(model=model)
-    for title, column in (("Idioma", 0), ("Atajo", 7), ("Estado", 3), ("Método", 1)):
+    for title, column in (("Idioma", 0), ("Estado", 3), ("Atajo", 7), ("Método", 1)):
         col = Gtk.TreeViewColumn(title)
         if column == 3:
             icon = Gtk.CellRendererPixbuf()
